@@ -1,6 +1,6 @@
 #![feature(box_into_inner, dropck_eyepatch)]
 #![warn(missing_debug_implementations)]
-use std::{fmt::Debug, ops::Deref, ptr::NonNull};
+use std::{fmt::Debug, marker::PhantomData, ops::Deref, ptr::NonNull};
 
 pub mod iter;
 pub use iter::IterNode;
@@ -12,6 +12,8 @@ type NodePtr<T> = NonNull<Node<T>>;
 pub struct BinarySearchTree<T> {
     root: Option<NodePtr<T>>,
     len: usize,
+    // Tell the dropck that we will drop a T.
+    _owns_t: PhantomData<T>,
 }
 
 // SAFETY: We don't access the T itself.
@@ -29,7 +31,11 @@ impl<T> Default for BinarySearchTree<T> {
 
 impl<T> BinarySearchTree<T> {
     pub fn new() -> Self {
-        Self { root: None, len: 0 }
+        Self {
+            root: None,
+            len: 0,
+            _owns_t: PhantomData,
+        }
     }
 
     pub fn insert(&mut self, t: T) -> Option<&Node<T>>
@@ -233,7 +239,11 @@ impl<T> BinarySearchTree<T> {
 impl<T: Clone> Clone for BinarySearchTree<T> {
     fn clone(&self) -> Self {
         let Some(root) = self.root else {
-            return Self { root: None, len: 0 };
+            return Self {
+                root: None,
+                len: 0,
+                _owns_t: PhantomData,
+            };
         };
 
         fn clone_node<T: Clone>(p: Option<NodePtr<T>>, node: &Node<T>) -> NodePtr<T> {
@@ -251,6 +261,7 @@ impl<T: Clone> Clone for BinarySearchTree<T> {
         Self {
             len: self.len,
             root: Some(root),
+            _owns_t: PhantomData,
         }
     }
 }
