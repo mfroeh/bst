@@ -1,14 +1,14 @@
 use std::iter::FusedIterator;
 
-use crate::{BinarySearchTree, Node, NodePtr};
+use crate::{BinarySearchTree, Node::Sentinel, NodePtr, RealNode};
 
 #[derive(Debug)]
 pub struct IterNode<'a, T> {
-    pub(crate) stack: Vec<(&'a Node<T>, bool)>,
+    pub(crate) stack: Vec<(&'a RealNode<T>, bool)>,
 }
 
 impl<'a, T> Iterator for IterNode<'a, T> {
-    type Item = &'a Node<T>;
+    type Item = &'a RealNode<T>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if let Some((top, recursed)) = self.stack.pop() {
@@ -16,7 +16,7 @@ impl<'a, T> Iterator for IterNode<'a, T> {
                 self.stack.push((top, true));
 
                 let mut x = top;
-                while let Some(left) = x.left.map(|l| unsafe { l.as_ref() }) {
+                while let Some(left) = x.left.as_node().map(|l| unsafe { l.as_ref() }) {
                     x = left;
                     self.stack.push((left, true));
                 }
@@ -26,7 +26,7 @@ impl<'a, T> Iterator for IterNode<'a, T> {
                 top
             };
 
-            if let Some(right) = top.right.map(|r| unsafe { r.as_ref() }) {
+            if let Some(right) = top.right.as_node().map(|r| unsafe { r.as_ref() }) {
                 self.stack.push((right, false));
             }
             return Some(top);
@@ -52,7 +52,7 @@ impl<'a, T> Iterator for Iter<'a, T> {
 
 impl<T> FusedIterator for Iter<'_, T> {}
 
-impl<'a, T> IntoIterator for &'a Node<T> {
+impl<'a, T> IntoIterator for &'a RealNode<T> {
     type Item = &'a T;
     type IntoIter = Iter<'a, T>;
 
@@ -84,7 +84,7 @@ impl<T> Iterator for IntoIter<T> {
                 self.stack.push((top, true));
 
                 let mut x = top;
-                while let Some(left) = unsafe { x.as_ref() }.left {
+                while let Some(left) = unsafe { x.as_ref() }.left.as_node() {
                     x = left;
                     self.stack.push((left, true));
                 }
@@ -94,8 +94,8 @@ impl<T> Iterator for IntoIter<T> {
                 top
             };
 
-            let Node { right, t, .. } = Box::into_inner(unsafe { Box::from_raw(top.as_ptr()) });
-            if let Some(right) = right {
+            let RealNode { right, t, .. } = Box::into_inner(unsafe { Box::from_raw(top.as_ptr()) });
+            if let Some(right) = right.as_node() {
                 self.stack.push((right, false));
             }
             return Some(t);
@@ -111,7 +111,8 @@ impl<T> IntoIterator for BinarySearchTree<T> {
     type IntoIter = IntoIter<T>;
 
     fn into_iter(mut self) -> Self::IntoIter {
-        if let Some(root) = self.root.take() {
+        if let Some(root) = self.root.as_node() {
+            self.root = Sentinel;
             IntoIter {
                 stack: vec![(root, false)],
             }
