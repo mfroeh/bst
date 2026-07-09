@@ -44,7 +44,7 @@ impl<T> BinarySearchTree<T> {
     {
         let mut parent = Sentinel;
         let mut x = self.root;
-        while let Some(node) = x.as_node().map(|x| unsafe { x.as_ref() }) {
+        while let Some(node) = x.node().map(|x| unsafe { x.as_ref() }) {
             parent = x;
             if t <= node.t {
                 x = node.left;
@@ -57,18 +57,18 @@ impl<T> BinarySearchTree<T> {
         match parent {
             Sentinel => {
                 self.root = Node::Node(RealNode::new(Sentinel, t).as_node_ptr());
-                self.root.as_node()
+                self.root.node()
             }
             Node::Node(mut parent) => {
                 let parent_ref = unsafe { parent.as_mut() };
                 if t <= parent_ref.t {
                     parent_ref.left =
                         Node::Node(RealNode::new(Node::Node(parent), t).as_node_ptr());
-                    parent_ref.left.as_node()
+                    parent_ref.left.node()
                 } else {
                     parent_ref.right =
                         Node::Node(RealNode::new(Node::Node(parent), t).as_node_ptr());
-                    parent_ref.right.as_node()
+                    parent_ref.right.node()
                 }
             }
         }
@@ -91,7 +91,7 @@ impl<T> BinarySearchTree<T> {
         T: Ord,
     {
         let mut x = self.root;
-        while let Some(node) = x.as_node().map(|x| unsafe { x.as_ref() }) {
+        while let Some(node) = x.node().map(|x| unsafe { x.as_ref() }) {
             match t.cmp(&node.t) {
                 std::cmp::Ordering::Less => x = node.left,
                 std::cmp::Ordering::Equal => return Some(node),
@@ -102,11 +102,11 @@ impl<T> BinarySearchTree<T> {
     }
 
     pub fn min(&self) -> Option<&RealNode<T>> {
-        self.root.as_node().map(|r| unsafe { r.as_ref() }.min())
+        self.root.node().map(|r| unsafe { r.as_ref() }.min())
     }
 
     pub fn max(&self) -> Option<&RealNode<T>> {
-        self.root.as_node().map(|r| unsafe { r.as_ref() }.max())
+        self.root.node().map(|r| unsafe { r.as_ref() }.max())
     }
 
     pub fn contains(&self, t: &T) -> bool
@@ -135,7 +135,7 @@ impl<T> BinarySearchTree<T> {
     }
 
     pub fn root(&self) -> Option<&RealNode<T>> {
-        self.root.as_node().map(|ro| unsafe { ro.as_ref() })
+        self.root.node().map(|ro| unsafe { ro.as_ref() })
     }
 
     pub fn len(&self) -> usize {
@@ -167,7 +167,7 @@ impl<T> BinarySearchTree<T> {
         T: Ord,
     {
         let mut x = self.root;
-        while let Some(node) = x.as_node().map(|mut x| unsafe { x.as_mut() }) {
+        while let Some(node) = x.node().map(|mut x| unsafe { x.as_mut() }) {
             match t.cmp(&node.t) {
                 std::cmp::Ordering::Less => x = node.left,
                 std::cmp::Ordering::Equal => return Some(NonNull::from_mut(node)),
@@ -183,8 +183,8 @@ impl<T> BinarySearchTree<T> {
         // Also note that `with` can be None.
         let transplant = |tree: &mut BinarySearchTree<T>, node: NodePtr<T>, with: Node<T>| {
             let node_ref = unsafe { node.as_ref() };
-            if let Some(parent) = node_ref.p.as_node().map(|mut p| unsafe { p.as_mut() }) {
-                let is_left_child = parent.left.as_node().is_some_and(|l| l == node);
+            if let Some(parent) = node_ref.p.node().map(|mut p| unsafe { p.as_mut() }) {
+                let is_left_child = parent.left.node().is_some_and(|l| l == node);
                 if is_left_child {
                     parent.left = with;
                 } else {
@@ -194,7 +194,7 @@ impl<T> BinarySearchTree<T> {
                 tree.root = with;
             };
 
-            if let Some(with) = with.as_node().map(|mut w| unsafe { w.as_mut() }) {
+            if let Some(with) = with.node().map(|mut w| unsafe { w.as_mut() }) {
                 with.p = node_ref.p;
             }
         };
@@ -237,11 +237,91 @@ impl<T> BinarySearchTree<T> {
         self.len -= 1;
         drop(unsafe { Box::from_raw(node_ptr.as_ptr()) });
     }
+
+    fn rotate_left(&mut self, mut x_ptr: NodePtr<T>) {
+        //    x
+        //  a   y
+        //     b g
+        // turns into
+        //    y
+        //  x   g
+        // a b
+
+        let x = unsafe { x_ptr.as_mut() };
+        let mut y_ptr = x.right.unwrap();
+        let y = unsafe { y_ptr.as_mut() };
+
+        // x.right points to y.left and y.left to x
+        x.right = y.left;
+        if let Node::Node(mut y_left) = y.left {
+            unsafe { y_left.as_mut() }.p = Node::Node(x_ptr);
+        }
+
+        // x.p.{left/right} points to y instead of x
+        // y.p points to x.p
+        if let Node::Node(mut x_parent) = x.p {
+            if unsafe { x_parent.as_ref() }
+                .left
+                .map_or_default(|l| l == x_ptr)
+            {
+                unsafe { x_parent.as_mut() }.left = Node::Node(y_ptr);
+            } else {
+                unsafe { x_parent.as_mut() }.right = Node::Node(y_ptr);
+            }
+        } else {
+            self.root = Node::Node(y_ptr);
+        }
+        y.p = x.p;
+
+        // y.left points to x and x.p to y
+        y.left = Node::Node(x_ptr);
+        x.p = Node::Node(y_ptr);
+    }
+
+    fn rotate_right(&mut self, mut y_ptr: NodePtr<T>) {
+        //    y
+        //  x   g
+        // a b
+        // turns into
+        //    x
+        //  a   y
+        //     b g
+
+        let y = unsafe { y_ptr.as_mut() };
+        let mut x_ptr = y.left.unwrap();
+        let x = unsafe { x_ptr.as_mut() };
+
+        // y.left points to x.right and y.right to x
+        y.left = x.right;
+        if let Node::Node(mut x_right) = x.right {
+            unsafe { x_right.as_mut() }.p = Node::Node(y_ptr);
+        }
+
+        // y.p.{left/right} points to x instead of y
+        // x.p points to y.p
+        if let Node::Node(mut y_parent) = y.p {
+            if unsafe { y_parent.as_ref() }
+                .left
+                .map_or_default(|l| l == y_ptr)
+            {
+                unsafe { y_parent.as_mut() }.left = Node::Node(x_ptr);
+            } else {
+                unsafe { y_parent.as_mut() }.right = Node::Node(x_ptr);
+            }
+        } else {
+            self.root = Node::Node(x_ptr);
+        }
+        x.p = y.p;
+
+        // x.right points to y and y.p to x
+        x.right = Node::Node(y_ptr);
+        y.p = Node::Node(x_ptr);
+    }
 }
 
 impl<T: Clone> Clone for BinarySearchTree<T> {
     fn clone(&self) -> Self {
-        let Some(root) = self.root.as_node() else {
+        let Some(root) = self.root.node() else {
             return Self::new();
         };
 
@@ -249,12 +329,12 @@ impl<T: Clone> Clone for BinarySearchTree<T> {
             let mut new = RealNode::new(p, node.t.clone()).as_node_ptr();
             unsafe { new.as_mut() }.left = node
                 .left
-                .as_node()
+                .node()
                 .map(|l| clone_node(Node::Node(new), unsafe { l.as_ref() }))
                 .unwrap_or(Sentinel);
             unsafe { new.as_mut() }.right = node
                 .right
-                .as_node()
+                .node()
                 .map(|r| clone_node(Node::Node(new), unsafe { r.as_ref() }))
                 .unwrap_or(Sentinel);
             Node::Node(new)
@@ -272,10 +352,7 @@ impl<T: Clone> Clone for BinarySearchTree<T> {
 impl<T: Debug> Debug for BinarySearchTree<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BinarySearchTree")
-            .field(
-                "root",
-                &self.root.as_node().map(|ro| unsafe { ro.as_ref() }),
-            )
+            .field("root", &self.root.node().map(|ro| unsafe { ro.as_ref() }))
             .field("len", &self.len)
             .finish()
     }
@@ -305,10 +382,63 @@ enum Color {
     Black,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default)]
 enum Node<T> {
+    #[default]
     Sentinel,
-    Node(NonNull<RealNode<T>>),
+    Node(NodePtr<T>),
+}
+
+impl<T> Node<T> {
+    fn color(&self) -> Color {
+        match self {
+            Node::Sentinel => Color::Black,
+            Node::Node(real_node) => unsafe { real_node.as_ref() }.color,
+        }
+    }
+
+    fn is_none(&self) -> bool {
+        match self {
+            Sentinel => true,
+            Node::Node(_) => false,
+        }
+    }
+
+    fn is_some(&self) -> bool {
+        match self {
+            Sentinel => false,
+            Node::Node(_) => true,
+        }
+    }
+
+    /// Equivalent to Result::ok.
+    fn node(self) -> Option<NodePtr<T>> {
+        match self {
+            Sentinel => None,
+            Node::Node(node) => Some(node),
+        }
+    }
+
+    fn map_or<U>(self, default: U, f: impl FnOnce(NodePtr<T>) -> U) -> U {
+        match self {
+            Sentinel => default,
+            Node::Node(node) => f(node),
+        }
+    }
+
+    fn map_or_default<U: Default>(self, f: impl FnOnce(NodePtr<T>) -> U) -> U {
+        match self {
+            Sentinel => U::default(),
+            Node::Node(node) => f(node),
+        }
+    }
+
+    fn unwrap(self) -> NodePtr<T> {
+        match self {
+            Sentinel => panic!("expected Node, but got Sentinel"),
+            Node::Node(node) => node,
+        }
+    }
 }
 
 impl<T> Clone for Node<T> {
@@ -322,22 +452,6 @@ impl<T> Clone for Node<T> {
 
 impl<T> Copy for Node<T> {}
 
-impl<T> Node<T> {
-    fn color(&self) -> Color {
-        match self {
-            Node::Sentinel => Color::Black,
-            Node::Node(real_node) => unsafe { real_node.as_ref() }.color,
-        }
-    }
-
-    fn as_node(self) -> Option<NodePtr<T>> {
-        match self {
-            Sentinel => None,
-            Node::Node(node) => Some(node),
-        }
-    }
-}
-
 pub struct RealNode<T> {
     p: Node<T>,
     pub t: T,
@@ -349,7 +463,7 @@ pub struct RealNode<T> {
 impl<T> RealNode<T> {
     pub fn min(&self) -> &RealNode<T> {
         let mut x = self;
-        while let Some(left) = x.left.as_node().map(|l| unsafe { l.as_ref() }) {
+        while let Some(left) = x.left.node().map(|l| unsafe { l.as_ref() }) {
             x = left;
         }
         x
@@ -357,7 +471,7 @@ impl<T> RealNode<T> {
 
     pub fn max(&self) -> &RealNode<T> {
         let mut x = self;
-        while let Some(right) = x.right.as_node().map(|r| unsafe { r.as_ref() }) {
+        while let Some(right) = x.right.node().map(|r| unsafe { r.as_ref() }) {
             x = right;
         }
         x
@@ -367,7 +481,7 @@ impl<T> RealNode<T> {
     where
         T: Ord,
     {
-        match self.left.as_node().map(|l| unsafe { l.as_ref() }) {
+        match self.left.node().map(|l| unsafe { l.as_ref() }) {
             Some(left) => Some(left.max()),
             None => {
                 // If we dont have a left subtree, there are two options:
@@ -375,8 +489,8 @@ impl<T> RealNode<T> {
                 //    This will also be first ancestor that has a value <= us.
                 // 2. If we are in no right-subtrees, we are the smallest node in the tree and have no predecessor.
                 let mut x = self;
-                while let Some(p) = x.p.as_node().map(|p| unsafe { p.as_ref() }) {
-                    if p.right.as_node().is_some_and(|r| r == NonNull::from_ref(x)) {
+                while let Some(p) = x.p.node().map(|p| unsafe { p.as_ref() }) {
+                    if p.right.node().is_some_and(|r| r == NonNull::from_ref(x)) {
                         return Some(p);
                     }
                     x = p;
@@ -387,7 +501,7 @@ impl<T> RealNode<T> {
     }
 
     pub fn successor(&self) -> Option<&RealNode<T>> {
-        match self.right.as_node().map(|r| unsafe { r.as_ref() }) {
+        match self.right.node().map(|r| unsafe { r.as_ref() }) {
             Some(right) => Some(right.min()),
             None => {
                 // If we dont have a right subtree, there are two options:
@@ -395,8 +509,8 @@ impl<T> RealNode<T> {
                 //    This will also be the first ancestor that has a value > us.
                 // 2. If we are in no left-subtrees, we are the largest node in the tree and have no successor.
                 let mut x = self;
-                while let Some(p) = x.p.as_node().map(|p| unsafe { p.as_ref() }) {
-                    if p.left.as_node().is_some_and(|l| l == NonNull::from_ref(x)) {
+                while let Some(p) = x.p.node().map(|p| unsafe { p.as_ref() }) {
+                    if p.left.node().is_some_and(|l| l == NonNull::from_ref(x)) {
                         return Some(p);
                     }
                     x = p;
@@ -444,6 +558,8 @@ impl<T> Deref for RealNode<T> {
     }
 }
 
+/// Equality between nodes is defined as equality of their t.
+/// None of the BST internal fields such as parent, children and color matter.
 impl<T: PartialEq> PartialEq for RealNode<T> {
     fn eq(&self, other: &Self) -> bool {
         self.t == other.t
@@ -466,11 +582,11 @@ impl<T: Ord> Ord for RealNode<T> {
 
 impl<T: Debug> Debug for RealNode<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(left) = self.left.as_node().map(|l| unsafe { l.as_ref() }) {
+        if let Some(left) = self.left.node().map(|l| unsafe { l.as_ref() }) {
             write!(f, "({:?})", left)?;
         }
         write!(f, " {:?} ", self.t)?;
-        if let Some(right) = self.right.as_node().map(|r| unsafe { r.as_ref() }) {
+        if let Some(right) = self.right.node().map(|r| unsafe { r.as_ref() }) {
             write!(f, "({:?})", right)?;
         }
         Ok(())
@@ -521,10 +637,10 @@ mod tests {
             let root = bst.get(&2);
             assert!(root.is_some());
             let root = root.unwrap();
-            assert_eq!(root.p, Sentinel);
+            assert!(root.p.is_none());
 
-            assert_eq!(root.left, Sentinel);
-            assert_eq!(root.right, Sentinel);
+            assert!(root.left.is_none());
+            assert!(root.right.is_none());
         }
 
         #[test]
@@ -546,14 +662,14 @@ mod tests {
             let root = bst.get(&2);
             assert!(root.is_some());
             let root = root.unwrap();
-            assert_eq!(root.p, Sentinel);
+            assert!(root.p.is_none());
 
-            assert_eq!(root.left, Sentinel);
-            let right = root.right.as_node();
+            assert!(root.left.is_none());
+            let right = root.right.node();
             assert!(right.is_some());
             let right = right.unwrap();
             assert_eq!(unsafe { right.as_ref() }.t, 3);
-            assert_eq!(unsafe { right.as_ref().p.as_node().unwrap().as_ref() }.t, 2);
+            assert_eq!(unsafe { right.as_ref().p.node().unwrap().as_ref() }.t, 2);
         }
 
         #[test]
@@ -565,14 +681,14 @@ mod tests {
             let root = bst.get(&2);
             assert!(root.is_some());
             let root = root.unwrap();
-            assert_eq!(root.p, Sentinel);
+            assert!(root.p.is_none());
 
-            assert_eq!(root.left, Sentinel);
-            let right = root.right.as_node();
+            assert!(root.left.is_none());
+            let right = root.right.node();
             assert!(right.is_some());
             let right = right.unwrap();
             assert_eq!(unsafe { right.as_ref() }.t, 5);
-            assert_eq!(unsafe { right.as_ref().p.as_node().unwrap().as_ref() }.t, 2);
+            assert_eq!(unsafe { right.as_ref().p.node().unwrap().as_ref() }.t, 2);
         }
 
         #[test]
@@ -588,24 +704,24 @@ mod tests {
             let root = bst.get(&2);
             assert!(root.is_some());
             let root = root.unwrap();
-            assert_eq!(root.p, Sentinel);
+            assert!(root.p.is_none());
 
-            assert_eq!(root.left, Sentinel);
-            let right = root.right.as_node();
+            assert!(root.left.is_none());
+            let right = root.right.node();
             assert!(right.is_some());
             let right = right.unwrap();
             assert_eq!(unsafe { right.as_ref() }.t, 5);
-            assert_eq!(unsafe { right.as_ref().p.as_node().unwrap().as_ref() }.t, 2);
+            assert_eq!(unsafe { right.as_ref().p.node().unwrap().as_ref() }.t, 2);
 
             let right_right = unsafe { right.as_ref() }.right;
-            assert_eq!(right_right, Sentinel);
+            assert!(right_right.is_none());
 
-            let right_left = unsafe { right.as_ref() }.left.as_node();
+            let right_left = unsafe { right.as_ref() }.left.node();
             assert!(right_left.is_some());
             let right_left = right_left.unwrap();
             assert_eq!(unsafe { right_left.as_ref() }.t, 3);
             assert_eq!(
-                unsafe { right_left.as_ref().p.as_node().unwrap().as_ref() }.t,
+                unsafe { right_left.as_ref().p.node().unwrap().as_ref() }.t,
                 5
             );
         }
@@ -624,29 +740,29 @@ mod tests {
             let root = bst.get(&2);
             assert!(root.is_some());
             let root = root.unwrap();
-            assert_eq!(root.p, Sentinel);
+            assert!(root.p.is_none());
 
-            assert_eq!(root.left, Sentinel);
-            let right = root.right.as_node();
+            assert!(root.left.is_none());
+            let right = root.right.node();
             assert!(right.is_some());
             let right = right.unwrap();
             assert_eq!(unsafe { right.as_ref() }.t, 5);
 
-            let right_right = unsafe { right.as_ref() }.right.as_node();
+            let right_right = unsafe { right.as_ref() }.right.node();
             assert!(right_right.is_some());
             let right_right = right_right.unwrap();
             assert_eq!(unsafe { right_right.as_ref() }.t, 6);
             assert_eq!(
-                unsafe { right_right.as_ref().p.as_node().unwrap().as_ref() }.t,
+                unsafe { right_right.as_ref().p.node().unwrap().as_ref() }.t,
                 5
             );
 
-            let right_left = unsafe { right.as_ref() }.left.as_node();
+            let right_left = unsafe { right.as_ref() }.left.node();
             assert!(right_left.is_some());
             let right_left = right_left.unwrap();
             assert_eq!(unsafe { right_left.as_ref() }.t, 3);
             assert_eq!(
-                unsafe { right_left.as_ref().p.as_node().unwrap().as_ref() }.t,
+                unsafe { right_left.as_ref().p.node().unwrap().as_ref() }.t,
                 5
             );
         }
@@ -666,6 +782,154 @@ mod tests {
             let clone = bst.clone();
             drop(bst);
             drop(clone);
+        }
+
+        #[test]
+        fn rotate_left() {
+            let mut bst = BinarySearchTree::new();
+            let x = 5;
+            let alpha = 3;
+            let y = 10;
+            let beta = 8;
+            let gamma = 12;
+            bst.extend([x, alpha, y, beta, gamma]);
+
+            bst.rotate_left(bst.find_ptr(&x).unwrap());
+
+            let y_node = unsafe { bst.root.unwrap().as_ref() };
+            assert_eq!(y_node.t, y);
+            assert!(y_node.p.is_none());
+            assert_eq!(unsafe { y_node.right.unwrap().as_ref() }.t, gamma);
+            let x_node = unsafe { y_node.left.unwrap().as_ref() };
+            assert_eq!(x_node.t, x);
+
+            assert_eq!(unsafe { x_node.right.unwrap().as_ref() }.t, beta);
+            assert_eq!(unsafe { x_node.left.unwrap().as_ref() }.t, alpha);
+            assert!(bst.iter().is_sorted());
+        }
+
+        #[test]
+        fn rotate_left_right_of_root() {
+            let mut bst = BinarySearchTree::new();
+            let root = 1;
+            let x = 5;
+            let alpha = 3;
+            let y = 10;
+            let beta = 8;
+            let gamma = 12;
+            bst.extend([root, x, alpha, y, beta, gamma]);
+
+            bst.rotate_left(bst.find_ptr(&x).unwrap());
+
+            let y_node = unsafe { bst.root.unwrap().as_ref().right.unwrap().as_ref() };
+            assert_eq!(y_node.t, y);
+            assert_eq!(unsafe { y_node.p.unwrap().as_ref() }.t, root);
+            assert_eq!(unsafe { y_node.right.unwrap().as_ref() }.t, gamma);
+            let x_node = unsafe { y_node.left.unwrap().as_ref() };
+            assert_eq!(x_node.t, x);
+
+            assert_eq!(unsafe { x_node.right.unwrap().as_ref() }.t, beta);
+            assert_eq!(unsafe { x_node.left.unwrap().as_ref() }.t, alpha);
+            assert!(bst.iter().is_sorted());
+        }
+
+        #[test]
+        fn rotate_left_left_of_root() {
+            let mut bst = BinarySearchTree::new();
+            let root = 15;
+            let x = 5;
+            let alpha = 3;
+            let y = 10;
+            let beta = 8;
+            let gamma = 12;
+            bst.extend([root, x, alpha, y, beta, gamma]);
+
+            bst.rotate_left(bst.find_ptr(&x).unwrap());
+
+            let y_node = unsafe { bst.root.unwrap().as_ref().left.unwrap().as_ref() };
+            assert_eq!(y_node.t, y);
+            assert_eq!(unsafe { y_node.p.unwrap().as_ref() }.t, root);
+            assert_eq!(unsafe { y_node.right.unwrap().as_ref() }.t, gamma);
+            let x_node = unsafe { y_node.left.unwrap().as_ref() };
+            assert_eq!(x_node.t, x);
+
+            assert_eq!(unsafe { x_node.right.unwrap().as_ref() }.t, beta);
+            assert_eq!(unsafe { x_node.left.unwrap().as_ref() }.t, alpha);
+            assert!(bst.iter().is_sorted());
+        }
+
+        #[test]
+        fn rotate_right() {
+            let mut bst = BinarySearchTree::new();
+            let y = 4;
+            let gamma = 12;
+            let x = 2;
+            let alpha = 1;
+            let beta = 3;
+            bst.extend([y, gamma, x, alpha, beta]);
+
+            bst.rotate_right(bst.find_ptr(&y).unwrap());
+
+            let x_node = unsafe { bst.root.unwrap().as_ref() };
+            assert_eq!(x_node.t, x);
+            assert!(x_node.p.is_none());
+            assert_eq!(unsafe { x_node.left.unwrap().as_ref() }.t, alpha);
+            let y_node = unsafe { x_node.right.unwrap().as_ref() };
+            assert_eq!(y_node.t, y);
+
+            assert_eq!(unsafe { y_node.right.unwrap().as_ref() }.t, gamma);
+            assert_eq!(unsafe { y_node.left.unwrap().as_ref() }.t, beta);
+            assert!(bst.iter().is_sorted());
+        }
+
+        #[test]
+        fn rotate_right_right_of_root() {
+            let mut bst = BinarySearchTree::new();
+            let root = 0;
+            let y = 4;
+            let gamma = 12;
+            let x = 2;
+            let alpha = 1;
+            let beta = 3;
+            bst.extend([root, y, gamma, x, alpha, beta]);
+
+            bst.rotate_right(bst.find_ptr(&y).unwrap());
+
+            let x_node = unsafe { bst.root.unwrap().as_ref().right.unwrap().as_ref() };
+            assert_eq!(x_node.t, x);
+            assert_eq!(unsafe { x_node.p.unwrap().as_ref() }.t, root);
+            assert_eq!(unsafe { x_node.left.unwrap().as_ref() }.t, alpha);
+            let y_node = unsafe { x_node.right.unwrap().as_ref() };
+            assert_eq!(y_node.t, y);
+
+            assert_eq!(unsafe { y_node.right.unwrap().as_ref() }.t, gamma);
+            assert_eq!(unsafe { y_node.left.unwrap().as_ref() }.t, beta);
+            assert!(bst.iter().is_sorted());
+        }
+
+        #[test]
+        fn rotate_right_left_of_root() {
+            let mut bst = BinarySearchTree::new();
+            let root = 15;
+            let y = 4;
+            let gamma = 12;
+            let x = 2;
+            let alpha = 1;
+            let beta = 3;
+            bst.extend([root, y, gamma, x, alpha, beta]);
+
+            bst.rotate_right(bst.find_ptr(&y).unwrap());
+
+            let x_node = unsafe { bst.root.unwrap().as_ref().left.unwrap().as_ref() };
+            assert_eq!(x_node.t, x);
+            assert_eq!(unsafe { x_node.p.unwrap().as_ref() }.t, root);
+            assert_eq!(unsafe { x_node.left.unwrap().as_ref() }.t, alpha);
+            let y_node = unsafe { x_node.right.unwrap().as_ref() };
+            assert_eq!(y_node.t, y);
+
+            assert_eq!(unsafe { y_node.right.unwrap().as_ref() }.t, gamma);
+            assert_eq!(unsafe { y_node.left.unwrap().as_ref() }.t, beta);
+            assert!(bst.iter().is_sorted());
         }
     }
 
