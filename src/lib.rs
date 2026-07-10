@@ -4,8 +4,15 @@
 //! are bound by the height of the tree, which is `O(log n)`.
 //!
 //! # Examples:
+//!
+//! [Tree sort](https://en.wikipedia.org/wiki/Tree_sort) in a single line 😀.\
+//! Due to the Red-black tree being approximately balanced, this runs in `O(n log n)`.
+//! Though it is still not very efficient, since it requires `n` separate allocations (one per node) and it is also not in-place.
 //! ```
-//! TODO
+//! use bst::RedBlackTree;
+//! fn treesort<T: Ord>(unsorted: impl IntoIterator<Item = T>) -> Vec<T> {
+//!     RedBlackTree::from_iter(unsorted).into_iter().collect()
+//! }
 //! ```
 
 #![feature(box_into_inner, dropck_eyepatch)]
@@ -24,6 +31,7 @@ use crate::{
     Color::{Black, Red},
     NodeKind::Sentinel,
 };
+
 /// Iterators over the nodes or values of a [RedBlackTree].
 pub mod iter;
 pub use iter::{IntoIter, Iter, IterNode};
