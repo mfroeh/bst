@@ -54,12 +54,6 @@ unsafe impl<#[may_dangle] T> Drop for RedBlackTree<T> {
     }
 }
 
-impl<T> Default for RedBlackTree<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl<T> RedBlackTree<T> {
     /// Returns an empty RedBlackTree.
     pub fn new() -> Self {
@@ -251,7 +245,7 @@ impl<T> RedBlackTree<T> {
         while let NodeKind::Node(node) = x {
             match t.cmp(&node.t) {
                 std::cmp::Ordering::Less => x = node.left,
-                std::cmp::Ordering::Equal => return Some(node.as_static_ref()),
+                std::cmp::Ordering::Equal => return Some(unsafe { node.as_ref() }),
                 std::cmp::Ordering::Greater => x = node.right,
             }
         }
@@ -263,7 +257,7 @@ impl<T> RedBlackTree<T> {
     /// This operation is `O(log n)`.
     /// To obtain the value directly, use `min`.
     pub fn min_node(&self) -> Option<&Node<T>> {
-        self.root.node().map(|ro| ro.as_static_ref().min())
+        self.root.node().map(|ro| unsafe { ro.as_ref() }.min())
     }
 
     /// Returns the node with the maximum value.
@@ -271,14 +265,14 @@ impl<T> RedBlackTree<T> {
     /// This operation is `O(log n)`.
     /// To obtain the value directly, use `max`.
     pub fn max_node(&self) -> Option<&Node<T>> {
-        self.root.node().map(|ro| ro.as_static_ref().max())
+        self.root.node().map(|ro| unsafe { ro.as_ref() }.max())
     }
 
     /// Returns the root value of the tree.
     ///
     /// This operation is `O(1)`.
     pub fn root_node(&self) -> Option<&Node<T>> {
-        self.root.node().map(|ro| ro.as_static_ref())
+        self.root.node().map(|ro| unsafe { ro.as_ref() })
     }
 
     /// Returns an in-order iterator over shared references of the nodes in the tree.
@@ -286,7 +280,7 @@ impl<T> RedBlackTree<T> {
     /// Iterator creation is `O(1)`.
     pub fn iter_node(&self) -> IterNode<'_, T> {
         if let NodeKind::Node(root) = self.root {
-            root.as_static_ref().iter_node()
+            unsafe { root.as_ref() }.iter_node()
         } else {
             IterNode { stack: vec![] }
         }
@@ -419,6 +413,18 @@ impl<T> RedBlackTree<T> {
     }
 }
 
+impl<T> Default for RedBlackTree<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// SAFETY: The nodes are allocated via Box, which is Send if T: Send.
+unsafe impl<T: Send> Send for RedBlackTree<T> {}
+// SAFETY: There is no interior mutability of T.
+// Mutation requires &mut RedBlackTree, so &T can be shared accross threads.
+unsafe impl<T: Sync> Sync for RedBlackTree<T> {}
+
 impl<T: Clone> Clone for RedBlackTree<T> {
     fn clone(&self) -> Self {
         let Some(root) = self.root.node() else {
@@ -454,7 +460,7 @@ impl<T: Clone> Clone for RedBlackTree<T> {
 impl<T: Debug> Debug for RedBlackTree<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RedBlackTree")
-            .field("root", &self.root.node().map(|ro| ro.as_static_ref()))
+            .field("root", &self.root.node().map(|ro| unsafe { ro.as_ref() }))
             .field("len", &self.len)
             .finish()
     }
@@ -503,7 +509,7 @@ impl<T> Node<T> {
     pub fn min(&self) -> &Node<T> {
         let mut x = self;
         while let NodeKind::Node(left) = x.left {
-            x = left.as_static_ref();
+            x = unsafe { left.as_ref() };
         }
         x
     }
@@ -514,7 +520,7 @@ impl<T> Node<T> {
     pub fn max(&self) -> &Node<T> {
         let mut x = self;
         while let NodeKind::Node(right) = x.right {
-            x = right.as_static_ref();
+            x = unsafe { right.as_ref() };
         }
         x
     }
@@ -535,9 +541,9 @@ impl<T> Node<T> {
                     if p.right
                         .map_or_default(|r| r == NodePtr(NonNull::from_ref(x)))
                     {
-                        return Some(p.as_static_ref());
+                        return Some(unsafe { p.as_ref() });
                     }
-                    x = p.as_static_ref();
+                    x = unsafe { p.as_ref() };
                 }
                 None
             }
@@ -560,9 +566,9 @@ impl<T> Node<T> {
                     if p.left
                         .map_or_default(|l| l == NodePtr(NonNull::from_ref(x)))
                     {
-                        return Some(p.as_static_ref());
+                        return Some(unsafe { p.as_ref() });
                     }
-                    x = p.as_static_ref();
+                    x = unsafe { p.as_ref() };
                 }
 
                 None
@@ -673,11 +679,13 @@ impl<T: Debug> Debug for NodePtr<T> {
 }
 
 impl<T> NodePtr<T> {
-    // SAFETY: The only ways to deallocate nodes by tree are:
-    // remove, clear and drop all of which require &mut BinarySearchTree and are thus not callable, whilst shared references exist.
-    // Note that whilst the given out reference can be mutated, the only changes that can be made to it are unobserveable due to privacy.
-    // The things that may change are parent, left, right, color. The contained t, which is the only exposed field, is immutable.
-    fn as_static_ref<'a>(&self) -> &'a Node<T> {
+    // Returns a reference with arbitrary lifetime for the NodePtr.
+    // The caller must ensure that the lifetime is tied to the tree.
+    unsafe fn as_ref<'a>(&self) -> &'a Node<T> {
+        // SAFETY: The only ways to deallocate nodes by tree are:
+        // remove, clear and drop all of which require &mut BinarySearchTree and are thus not callable, whilst shared references exist.
+        // Note that whilst the given out reference can be mutated, the only changes that can be made to it are unobserveable due to privacy.
+        // The things that may change are parent, left, right, color. The contained t, which is the only exposed field, is immutable.
         unsafe { self.0.as_ref() }
     }
 }
