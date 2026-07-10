@@ -9,6 +9,7 @@ use std::{
 
 pub mod iter;
 pub use iter::IterNode;
+
 #[cfg(test)]
 use quickcheck::Arbitrary;
 
@@ -678,7 +679,7 @@ mod tests {
 
         #[quickcheck]
         #[cfg_attr(miri, ignore)]
-        fn rb_property_black_height(bst: BinarySearchTree<i64>) {
+        fn rb_property_black_height_of_simple_paths(bst: BinarySearchTree<i64>) {
             fn black_height(node: NodeKind<i64>) -> usize {
                 match node {
                     Sentinel => 1,
@@ -691,6 +692,22 @@ mod tests {
                 }
             }
             black_height(bst.root);
+        }
+
+        #[quickcheck]
+        #[cfg_attr(miri, ignore)]
+        fn rb_lg_height(bst: BinarySearchTree<i64>) {
+            fn max_edge_count(node: NodeKind<i64>) -> u32 {
+                match node {
+                    Sentinel => 1,
+                    NodeKind::Node(node) => {
+                        max_edge_count(node.left).max(max_edge_count(node.right)) + 1
+                    }
+                }
+            }
+            let height = max_edge_count(bst.root) - 1;
+            let maximum_expected = 2 * (bst.len + 1).ilog2();
+            assert!(height <= maximum_expected);
         }
 
         #[quickcheck]
