@@ -1,18 +1,18 @@
 use std::iter::FusedIterator;
 
 use crate::{
-    BinarySearchTree,
-    Node::{self, Sentinel},
-    NodePtr, RealNode,
+    BinarySearchTree, Node,
+    NodeKind::{self, Sentinel},
+    NodePtr,
 };
 
 #[derive(Debug)]
 pub struct IterNode<'a, T> {
-    pub(crate) stack: Vec<(&'a RealNode<T>, bool)>,
+    pub(crate) stack: Vec<(&'a Node<T>, bool)>,
 }
 
 impl<'a, T> Iterator for IterNode<'a, T> {
-    type Item = &'a RealNode<T>;
+    type Item = &'a Node<T>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if let Some((top, recursed)) = self.stack.pop() {
@@ -20,7 +20,7 @@ impl<'a, T> Iterator for IterNode<'a, T> {
                 self.stack.push((top, true));
 
                 let mut x = top;
-                while let Node::Node(ref left) = x.left {
+                while let NodeKind::Node(ref left) = x.left {
                     x = left;
                     self.stack.push((left, true));
                 }
@@ -30,7 +30,7 @@ impl<'a, T> Iterator for IterNode<'a, T> {
                 top
             };
 
-            if let Node::Node(ref right) = top.right {
+            if let NodeKind::Node(ref right) = top.right {
                 self.stack.push((right, false));
             }
             return Some(top);
@@ -56,7 +56,7 @@ impl<'a, T> Iterator for Iter<'a, T> {
 
 impl<T> FusedIterator for Iter<'_, T> {}
 
-impl<'a, T> IntoIterator for &'a RealNode<T> {
+impl<'a, T> IntoIterator for &'a Node<T> {
     type Item = &'a T;
     type IntoIter = Iter<'a, T>;
 
@@ -88,7 +88,7 @@ impl<T> Iterator for IntoIter<T> {
                 self.stack.push((top, true));
 
                 let mut x = top;
-                while let Node::Node(left) = x.left {
+                while let NodeKind::Node(left) = x.left {
                     x = left;
                     self.stack.push((left, true));
                 }
@@ -98,8 +98,7 @@ impl<T> Iterator for IntoIter<T> {
                 top
             };
 
-            let RealNode { right, t, .. } =
-                Box::into_inner(unsafe { Box::from_raw(top.0.as_ptr()) });
+            let Node { right, t, .. } = Box::into_inner(unsafe { Box::from_raw(top.0.as_ptr()) });
             if let Some(right) = right.node() {
                 self.stack.push((right, false));
             }
@@ -152,27 +151,27 @@ mod tests {
 
     #[quickcheck]
     #[cfg_attr(miri, ignore)]
-    fn iter_is_sorted(bst: BinarySearchTree<i64>) -> bool {
-        bst.iter().is_sorted()
+    fn iter_is_sorted(bst: BinarySearchTree<i64>) {
+        assert!(bst.iter().is_sorted())
     }
 
     #[quickcheck]
     #[cfg_attr(miri, ignore)]
-    fn iter_contains_all(bst: BinarySearchTree<i64>) -> bool {
+    fn iter_contains_all(bst: BinarySearchTree<i64>) {
         let len = bst.len();
-        bst.into_iter().count() == len
+        assert_eq!(bst.into_iter().count(), len);
     }
 
     #[quickcheck]
     #[cfg_attr(miri, ignore)]
-    fn into_iter_is_sorted(bst: BinarySearchTree<i64>) -> bool {
-        bst.into_iter().is_sorted()
+    fn into_iter_is_sorted(bst: BinarySearchTree<i64>) {
+        assert!(bst.into_iter().is_sorted());
     }
 
     #[quickcheck]
     #[cfg_attr(miri, ignore)]
-    fn into_iter_contains_all(bst: BinarySearchTree<i64>) -> bool {
+    fn into_iter_contains_all(bst: BinarySearchTree<i64>) {
         let len = bst.len();
-        bst.into_iter().count() == len
+        assert_eq!(bst.into_iter().count(), len);
     }
 }
