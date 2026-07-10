@@ -1,6 +1,10 @@
 use std::iter::FusedIterator;
 
-use crate::{BinarySearchTree, Node::Sentinel, NodePtr, RealNode};
+use crate::{
+    BinarySearchTree,
+    Node::{self, Sentinel},
+    NodePtr, RealNode,
+};
 
 #[derive(Debug)]
 pub struct IterNode<'a, T> {
@@ -16,7 +20,7 @@ impl<'a, T> Iterator for IterNode<'a, T> {
                 self.stack.push((top, true));
 
                 let mut x = top;
-                while let Some(left) = x.left.node().map(|l| unsafe { l.as_ref() }) {
+                while let Node::Node(ref left) = x.left {
                     x = left;
                     self.stack.push((left, true));
                 }
@@ -26,7 +30,7 @@ impl<'a, T> Iterator for IterNode<'a, T> {
                 top
             };
 
-            if let Some(right) = top.right.node().map(|r| unsafe { r.as_ref() }) {
+            if let Node::Node(ref right) = top.right {
                 self.stack.push((right, false));
             }
             return Some(top);
@@ -84,7 +88,7 @@ impl<T> Iterator for IntoIter<T> {
                 self.stack.push((top, true));
 
                 let mut x = top;
-                while let Some(left) = unsafe { x.as_ref() }.left.node() {
+                while let Node::Node(left) = x.left {
                     x = left;
                     self.stack.push((left, true));
                 }
@@ -94,7 +98,8 @@ impl<T> Iterator for IntoIter<T> {
                 top
             };
 
-            let RealNode { right, t, .. } = Box::into_inner(unsafe { Box::from_raw(top.as_ptr()) });
+            let RealNode { right, t, .. } =
+                Box::into_inner(unsafe { Box::from_raw(top.0.as_ptr()) });
             if let Some(right) = right.node() {
                 self.stack.push((right, false));
             }
