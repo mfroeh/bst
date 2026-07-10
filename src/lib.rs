@@ -18,8 +18,6 @@
 #![feature(box_into_inner, dropck_eyepatch)]
 #![warn(missing_debug_implementations, missing_docs)]
 
-#[cfg(test)]
-use quickcheck::Arbitrary;
 use std::{
     fmt::Debug,
     marker::PhantomData,
@@ -297,9 +295,7 @@ impl<T> RedBlackTree<T> {
         //  x   g
         // a b
 
-        // let x = unsafe { x_ptr.as_mut() };
         let mut y = x.right.unwrap();
-        // let y = unsafe { y_ptr.as_mut() };
 
         // x.right points to y.left and y.left to x
         x.right = y.left;
@@ -334,8 +330,6 @@ impl<T> RedBlackTree<T> {
         //  a   y
         //     b g
 
-        // let y = unsafe { y_ptr.as_mut() };
-        // let mut x_ptr = y.left.unwrap();
         let mut x = y.left.unwrap();
 
         // y.left points to x.right and y.right to x
@@ -746,20 +740,11 @@ impl<T> Clone for NodeKind<T> {
 impl<T> Copy for NodeKind<T> {}
 
 #[cfg(test)]
-impl<T: Arbitrary + Ord + Debug> quickcheck::Arbitrary for RedBlackTree<T> {
-    fn arbitrary(g: &mut quickcheck::Gen) -> Self {
-        let vec = <Vec<T> as quickcheck::Arbitrary>::arbitrary(g);
-        RedBlackTree::from_iter(vec)
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    mod bst {
-        use std::collections::VecDeque;
 
+    mod bst {
         use super::super::*;
-        use quickcheck_macros::quickcheck;
+        use std::collections::VecDeque;
 
         fn assert_tree_equal<T: PartialEq + Debug + Clone>(
             tree: &RedBlackTree<T>,
@@ -785,91 +770,6 @@ mod tests {
                 assert_eq!(&level, want[d]);
                 d += 1;
             }
-        }
-
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn bst_property(bst: RedBlackTree<i64>) {
-            fn dfs(node: NodeKind<i64>, le: i64, ge: i64) {
-                if let NodeKind::Node(node) = node {
-                    assert!(node.t <= le);
-                    assert!(node.t >= ge);
-                    dfs(node.left, node.t, ge);
-                    dfs(node.right, le, node.t);
-                }
-            }
-            dfs(bst.root, i64::MAX, i64::MIN);
-        }
-
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn rb_property_root_is_black(bst: RedBlackTree<i64>) {
-            assert_eq!(bst.root.color(), Black);
-        }
-
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn rb_property_red_parent_has_black_children(bst: RedBlackTree<i64>) {
-            fn dfs(node: NodeKind<i64>) {
-                if let NodeKind::Node(node) = node
-                    && node.color == Red
-                {
-                    assert_eq!(node.left.color(), Black);
-                    assert_eq!(node.right.color(), Black);
-                    dfs(node.left);
-                    dfs(node.right);
-                }
-            }
-            dfs(bst.root);
-        }
-
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn rb_property_black_height_of_simple_paths(bst: RedBlackTree<i64>) {
-            fn black_height(node: NodeKind<i64>) -> usize {
-                match node {
-                    Sentinel => 1,
-                    NodeKind::Node(node) => {
-                        let left = black_height(node.left);
-                        let right = black_height(node.right);
-                        assert_eq!(left, right);
-                        if node.color == Black { left + 1 } else { left }
-                    }
-                }
-            }
-            black_height(bst.root);
-        }
-
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn rb_lg_height(bst: RedBlackTree<i64>) {
-            fn max_edge_count(node: NodeKind<i64>) -> u32 {
-                match node {
-                    Sentinel => 1,
-                    NodeKind::Node(node) => {
-                        max_edge_count(node.left).max(max_edge_count(node.right)) + 1
-                    }
-                }
-            }
-            let height = max_edge_count(bst.root) - 1;
-            let maximum_expected = 2 * (bst.len + 1).ilog2();
-            assert!(height <= maximum_expected);
-        }
-
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn min(bst: RedBlackTree<i64>) {
-            let bst_min = bst.min_node().map(|n| n.t);
-            let min_iter = bst.iter_node().map(|n| n.t).min();
-            assert_eq!(bst_min, min_iter);
-        }
-
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn max(bst: RedBlackTree<i64>) {
-            let bst_max = bst.max_node().map(|n| n.t);
-            let max_iter = bst.iter_node().map(|n| n.t).max();
-            assert_eq!(bst_max, max_iter);
         }
 
         #[test]
@@ -910,31 +810,11 @@ mod tests {
             bst.clear();
             assert!(bst.is_empty());
         }
-
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn clone(bst: RedBlackTree<i64>) {
-            let clone = bst.clone();
-            fn dfs(lhs: NodeKind<i64>, rhs: NodeKind<i64>) {
-                match (lhs, rhs) {
-                    (Sentinel, Sentinel) => {}
-                    (Sentinel, NodeKind::Node(_)) => assert!(false),
-                    (NodeKind::Node(_), Sentinel) => assert!(false),
-                    (NodeKind::Node(lhs), NodeKind::Node(rhs)) => {
-                        assert_eq!(lhs.t, rhs.t);
-                        // Pointers should never be equal.
-                        assert_ne!(lhs, rhs);
-                        dfs(lhs.left, rhs.left);
-                        dfs(lhs.right, rhs.right);
-                    }
-                }
-            }
-            dfs(bst.root, clone.root);
-        }
     }
 
     mod node {
         use super::super::*;
+
         #[test]
         fn successor_has_right() {
             let bst = RedBlackTree::from_iter([2, 4, 3]);
@@ -989,6 +869,146 @@ mod tests {
             let bst = RedBlackTree::from_iter([1, 3, 2]);
             let four = bst.get_node(&2).unwrap();
             assert_eq!(four.predecessor().map(|s| s.t), Some(1));
+        }
+    }
+
+    mod quickcheck {
+        use super::super::*;
+        use quickcheck::{Arbitrary, QuickCheck};
+
+        impl<T: Arbitrary + Ord + Debug> quickcheck::Arbitrary for RedBlackTree<T> {
+            fn arbitrary(g: &mut quickcheck::Gen) -> Self {
+                let vec = <Vec<T> as quickcheck::Arbitrary>::arbitrary(g);
+                RedBlackTree::from_iter(vec)
+            }
+        }
+
+        #[test]
+        fn quickcheck() {
+            fn bst_property(bst: RedBlackTree<i64>) {
+                fn dfs(node: NodeKind<i64>, le: i64, ge: i64) {
+                    if let NodeKind::Node(node) = node {
+                        assert!(node.t <= le);
+                        assert!(node.t >= ge);
+                        dfs(node.left, node.t, ge);
+                        dfs(node.right, le, node.t);
+                    }
+                }
+                dfs(bst.root, i64::MAX, i64::MIN);
+            }
+
+            fn rb_property_root_is_black(bst: RedBlackTree<i64>) {
+                assert_eq!(bst.root.color(), Black);
+            }
+
+            fn rb_property_red_parent_has_black_children(bst: RedBlackTree<i64>) {
+                fn dfs(node: NodeKind<i64>) {
+                    if let NodeKind::Node(node) = node
+                        && node.color == Red
+                    {
+                        assert_eq!(node.left.color(), Black);
+                        assert_eq!(node.right.color(), Black);
+                        dfs(node.left);
+                        dfs(node.right);
+                    }
+                }
+                dfs(bst.root);
+            }
+
+            fn rb_property_black_height_of_simple_paths(bst: RedBlackTree<i64>) {
+                fn black_height(node: NodeKind<i64>) -> usize {
+                    match node {
+                        Sentinel => 1,
+                        NodeKind::Node(node) => {
+                            let left = black_height(node.left);
+                            let right = black_height(node.right);
+                            assert_eq!(left, right);
+                            if node.color == Black { left + 1 } else { left }
+                        }
+                    }
+                }
+                black_height(bst.root);
+            }
+
+            fn rb_lg_height(bst: RedBlackTree<i64>) {
+                fn max_edge_count(node: NodeKind<i64>) -> u32 {
+                    match node {
+                        Sentinel => 1,
+                        NodeKind::Node(node) => {
+                            max_edge_count(node.left).max(max_edge_count(node.right)) + 1
+                        }
+                    }
+                }
+                let height = max_edge_count(bst.root) - 1;
+                let maximum_expected = 2 * (bst.len + 1).ilog2();
+                assert!(height <= maximum_expected);
+            }
+
+            fn min(bst: RedBlackTree<i64>) {
+                let bst_min = bst.min_node().map(|n| n.t);
+                let min_iter = bst.iter_node().map(|n| n.t).min();
+                assert_eq!(bst_min, min_iter);
+            }
+
+            fn max(bst: RedBlackTree<i64>) {
+                let bst_max = bst.max_node().map(|n| n.t);
+                let max_iter = bst.iter_node().map(|n| n.t).max();
+                assert_eq!(bst_max, max_iter);
+            }
+
+            fn iter_contains_all(bst: RedBlackTree<i64>) {
+                let len = bst.len();
+                assert_eq!(bst.into_iter().count(), len);
+            }
+
+            fn iter_is_sorted(bst: RedBlackTree<i64>) {
+                assert!(bst.iter().is_sorted())
+            }
+
+            fn into_iter_contains_all(bst: RedBlackTree<i64>) {
+                let len = bst.len();
+                assert_eq!(bst.into_iter().count(), len);
+            }
+
+            fn into_iter_is_sorted(bst: RedBlackTree<i64>) {
+                assert!(bst.into_iter().is_sorted());
+            }
+
+            fn clone(bst: RedBlackTree<i64>) {
+                let clone = bst.clone();
+                fn dfs(lhs: NodeKind<i64>, rhs: NodeKind<i64>) {
+                    match (lhs, rhs) {
+                        (Sentinel, Sentinel) => {}
+                        (Sentinel, NodeKind::Node(_)) => assert!(false),
+                        (NodeKind::Node(_), Sentinel) => assert!(false),
+                        (NodeKind::Node(lhs), NodeKind::Node(rhs)) => {
+                            assert_eq!(lhs.t, rhs.t);
+                            // Pointers should never be equal.
+                            assert_ne!(lhs, rhs);
+                            dfs(lhs.left, rhs.left);
+                            dfs(lhs.right, rhs.right);
+                        }
+                    }
+                }
+                dfs(bst.root, clone.root);
+            }
+
+            let mut qc = QuickCheck::new().max_tests(cfg_select!(miri => 10, _ => 500));
+            // RedBlackTree.
+            qc.quickcheck(bst_property as fn(RedBlackTree<i64>));
+            qc.quickcheck(rb_property_root_is_black as fn(RedBlackTree<i64>));
+            qc.quickcheck(rb_property_red_parent_has_black_children as fn(RedBlackTree<i64>));
+            qc.quickcheck(rb_property_black_height_of_simple_paths as fn(RedBlackTree<i64>));
+            qc.quickcheck(rb_lg_height as fn(RedBlackTree<i64>));
+            qc.quickcheck(min as fn(RedBlackTree<i64>));
+            qc.quickcheck(max as fn(RedBlackTree<i64>));
+            qc.quickcheck(clone as fn(RedBlackTree<i64>));
+
+            // Iterators
+            qc.quickcheck(into_iter_contains_all as fn(RedBlackTree<i64>));
+            qc.quickcheck(into_iter_is_sorted as fn(RedBlackTree<i64>));
+            qc.quickcheck(iter_contains_all as fn(RedBlackTree<i64>));
+            qc.quickcheck(iter_is_sorted as fn(RedBlackTree<i64>));
         }
     }
 }

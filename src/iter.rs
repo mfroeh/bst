@@ -144,7 +144,6 @@ impl<T> IntoIterator for RedBlackTree<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quickcheck_macros::quickcheck;
 
     #[test]
     fn works_iter() {
@@ -162,31 +161,5 @@ mod tests {
             tree.into_iter().map(|n| n).collect::<Vec<i32>>(),
             &[2, 3, 4, 6, 15, 18]
         );
-    }
-
-    #[quickcheck]
-    #[cfg_attr(miri, ignore)]
-    fn iter_is_sorted(bst: RedBlackTree<i64>) {
-        assert!(bst.iter().is_sorted())
-    }
-
-    #[quickcheck]
-    #[cfg_attr(miri, ignore)]
-    fn iter_contains_all(bst: RedBlackTree<i64>) {
-        let len = bst.len();
-        assert_eq!(bst.into_iter().count(), len);
-    }
-
-    #[quickcheck]
-    #[cfg_attr(miri, ignore)]
-    fn into_iter_is_sorted(bst: RedBlackTree<i64>) {
-        assert!(bst.into_iter().is_sorted());
-    }
-
-    #[quickcheck]
-    #[cfg_attr(miri, ignore)]
-    fn into_iter_contains_all(bst: RedBlackTree<i64>) {
-        let len = bst.len();
-        assert_eq!(bst.into_iter().count(), len);
     }
 }
