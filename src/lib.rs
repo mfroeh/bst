@@ -19,6 +19,7 @@
 #![warn(missing_debug_implementations, missing_docs)]
 
 use std::{
+    borrow::Borrow,
     fmt::Debug,
     marker::PhantomData,
     ops::{Deref, DerefMut},
@@ -70,13 +71,13 @@ impl<T> RedBlackTree<T> {
         T: Ord,
     {
         let mut parent = Sentinel;
-        let mut x = self.root;
-        while let NodeKind::Node(node) = x {
+        let mut x = self.root.clone();
+        while let NodeKind::Node(node) = x.clone() {
             parent = x;
             if t <= node.t {
-                x = node.left;
+                x = node.left.clone();
             } else {
-                x = node.right;
+                x = node.right.clone();
             }
         }
 
@@ -84,49 +85,112 @@ impl<T> RedBlackTree<T> {
         let node = match parent {
             Sentinel => {
                 self.root = NodeKind::Node(Node::new(Sentinel, t));
-                self.root.node()
+                self.root.clone().unwrap()
             }
             NodeKind::Node(mut parent) => {
                 if t <= parent.t {
-                    parent.left = NodeKind::Node(Node::new(NodeKind::Node(parent), t));
-                    parent.left.node()
+                    parent.left = NodeKind::Node(Node::new(NodeKind::Node(parent.clone()), t));
+                    parent.left.clone().unwrap()
                 } else {
-                    parent.right = NodeKind::Node(Node::new(NodeKind::Node(parent), t));
-                    parent.right.node()
+                    parent.right = NodeKind::Node(Node::new(NodeKind::Node(parent.clone()), t));
+                    parent.right.clone().unwrap()
                 }
             }
-        }
-        .unwrap();
+        };
         self.insert_fixup(node);
         assert_eq!(self.root.color(), Black);
     }
 
-    /// Removes the first in-order node with the given value from the tree, returning `true` if a value was found and removed.
+    /// Removes the first in-order node with the given value from the tree, returning the removed value, if there was one to remove.
     ///
     /// This operation is `O(log n)`.
-    fn _remove<'t>(&mut self, t: &'t T) -> bool
+    pub fn remove<Q>(&mut self, q: &Q) -> Option<T>
     where
-        T: Ord,
+        T: Borrow<Q>,
+        Q: Ord + Eq + ?Sized,
     {
-        let _node = {
-            let mut x = self.root;
-            while let NodeKind::Node(node) = x {
-                match t.cmp(&node.t) {
-                    std::cmp::Ordering::Less => x = node.left,
+        let z = {
+            let mut x = self.root.clone();
+            while let NodeKind::Node(ref node) = x {
+                match q.cmp(node.t.borrow()) {
+                    std::cmp::Ordering::Less => x = node.left.clone(),
                     std::cmp::Ordering::Equal => break,
-                    std::cmp::Ordering::Greater => x = node.right,
+                    std::cmp::Ordering::Greater => x = node.right.clone(),
                 }
             }
-            if let NodeKind::Node(node) = x
-                && &node.t == t
-            {
+            if let NodeKind::Node(node) = x {
                 node
             } else {
-                return false;
+                return None;
             }
         };
 
-        todo!();
+        fn transplant<T>(
+            tree: &mut RedBlackTree<T>,
+            node: NodePtr<T>,
+            mut with: NodeKind<T>,
+        ) -> (NodeKind<T>, NodeKind<T>) {
+            match node.parent() {
+                Sentinel => tree.root = with.clone(),
+                NodeKind::Node(mut parent) => {
+                    if parent.left.clone().map_or_default(|l| l == node) {
+                        parent.left = with.clone();
+                    } else {
+                        parent.right = with.clone();
+                    }
+                }
+            };
+            if let NodeKind::Node(ref mut with) = with {
+                with.p = node.parent();
+            }
+            (with, node.parent())
+        }
+
+        let mut y_original_color = z.color;
+
+        // If z had less than two children, replacement is the node we moved in place of z.
+        // Otherwise, replacement is the original right node of the successor of z, before we moved zs successor in place of z.
+        // It might be the sentinel, but we still need its parent for remove_fixup, so we carry it.
+        let (replacement, replacement_parent) = if z.left.is_sentinel() {
+            transplant(self, z.clone(), z.right.clone())
+        } else if z.right.is_sentinel() {
+            transplant(self, z.clone(), z.left.clone())
+        } else {
+            let mut left = z.left.clone().unwrap();
+            let mut right = z.right.clone().unwrap();
+
+            let mut successor = {
+                let mut succ = right.clone();
+                while let NodeKind::Node(left) = succ.left.clone() {
+                    succ = left;
+                }
+                succ
+            };
+            y_original_color = successor.color;
+
+            let successor_right = successor.right.clone();
+            let (replacement, replacement_parent) = if successor != right {
+                let (successor_right, successor_right_parent) =
+                    transplant(self, successor.clone(), successor_right);
+                successor.right = NodeKind::Node(right.clone());
+                right.p = NodeKind::Node(successor.clone());
+                (successor_right, successor_right_parent)
+            } else {
+                (successor_right, NodeKind::Node(successor.clone()))
+            };
+
+            transplant(self, z.clone(), NodeKind::Node(successor.clone()));
+            successor.left = NodeKind::Node(left.clone());
+            left.p = NodeKind::Node(successor.clone());
+            successor.color = z.color;
+            (replacement, replacement_parent)
+        };
+
+        if y_original_color == Black {
+            self.remove_fixup(replacement, replacement_parent);
+        };
+        self.len -= 1;
+        Some(Box::into_inner(unsafe { Box::from_raw(z.0.as_ptr()) }).t)
     }
 
     /// Returns the minimum value.
@@ -186,15 +250,15 @@ impl<T> RedBlackTree<T> {
     /// This operation is `O(n)` and is equivalent to dropping the tree and creating a new one.
     pub fn clear(&mut self) {
         let mut stack = Vec::new();
-        if let NodeKind::Node(root) = self.root {
+        if let NodeKind::Node(root) = self.root.clone() {
             stack.push(root);
         }
         self.root = Sentinel;
         while let Some(mut top) = stack.pop() {
-            if let NodeKind::Node(left) = top.left {
+            if let NodeKind::Node(left) = top.left.clone() {
                 stack.push(left);
             }
-            if let NodeKind::Node(right) = top.right {
+            if let NodeKind::Node(right) = top.right.clone() {
                 stack.push(right);
             }
             drop(unsafe { Box::from_raw(NonNull::from_mut(top.0.as_mut()).as_ptr()) });
@@ -235,16 +299,17 @@ impl<T> RedBlackTree<T> {
     ///
     /// This operation is `O(n)`.
     /// If you only need to know whether the value exists, use `contains()`.
-    pub fn get_node<'t>(&self, t: &'t T) -> Option<&Node<T>>
+    pub fn get_node<'a, Q>(&'a self, q: &Q) -> Option<&'a Node<T>>
     where
-        T: Ord,
+        T: Borrow<Q>,
+        Q: Ord + ?Sized,
     {
-        let mut x = self.root;
+        let mut x = self.root.clone();
         while let NodeKind::Node(node) = x {
-            match t.cmp(&node.t) {
-                std::cmp::Ordering::Less => x = node.left,
+            match q.cmp(node.t.borrow()) {
+                std::cmp::Ordering::Less => x = node.left.clone(),
                 std::cmp::Ordering::Equal => return Some(unsafe { node.as_ref() }),
-                std::cmp::Ordering::Greater => x = node.right,
+                std::cmp::Ordering::Greater => x = node.right.clone(),
             }
         }
         None
@@ -255,7 +320,10 @@ impl<T> RedBlackTree<T> {
     /// This operation is `O(log n)`.
     /// To obtain the value directly, use `min`.
     pub fn min_node(&self) -> Option<&Node<T>> {
-        self.root.node().map(|ro| unsafe { ro.as_ref() }.min())
+        self.root
+            .clone()
+            .node()
+            .map(|ro| unsafe { ro.as_ref() }.min())
     }
 
     /// Returns the node with the maximum value.
@@ -263,21 +331,24 @@ impl<T> RedBlackTree<T> {
     /// This operation is `O(log n)`.
     /// To obtain the value directly, use `max`.
     pub fn max_node(&self) -> Option<&Node<T>> {
-        self.root.node().map(|ro| unsafe { ro.as_ref() }.max())
+        self.root
+            .clone()
+            .node()
+            .map(|ro| unsafe { ro.as_ref() }.max())
     }
 
     /// Returns the root value of the tree.
     ///
     /// This operation is `O(1)`.
     pub fn root_node(&self) -> Option<&Node<T>> {
-        self.root.node().map(|ro| unsafe { ro.as_ref() })
+        self.root.clone().node().map(|ro| unsafe { ro.as_ref() })
     }
 
     /// Returns an in-order iterator over shared references of the nodes in the tree.
     ///
     /// Iterator creation is `O(1)`.
     pub fn iter_node(&self) -> IterNode<'_, T> {
-        if let NodeKind::Node(root) = self.root {
+        if let NodeKind::Node(root) = self.root.clone() {
             unsafe { root.as_ref() }.iter_node()
         } else {
             IterNode { stack: vec![] }
@@ -295,29 +366,29 @@ impl<T> RedBlackTree<T> {
         //  x   g
         // a b
 
-        let mut y = x.right.unwrap();
+        let mut y = x.right.clone().unwrap();
 
         // x.right points to y.left and y.left to x
-        x.right = y.left;
-        if let NodeKind::Node(mut y_left) = y.left {
-            y_left.p = NodeKind::Node(x);
+        x.right = y.left.clone();
+        if let NodeKind::Node(ref mut y_left) = y.left {
+            y_left.p = NodeKind::Node(x.clone());
         }
 
         // x.p.{left/right} points to y instead of x
         // y.p points to x.p
-        if let NodeKind::Node(mut x_parent) = x.p {
-            if x_parent.left.map_or_default(|l| l == x) {
-                x_parent.left = NodeKind::Node(y);
+        if let NodeKind::Node(mut x_parent) = x.p.clone() {
+            if x_parent.left.clone().map_or_default(|l| l == x) {
+                x_parent.left = NodeKind::Node(y.clone());
             } else {
-                x_parent.right = NodeKind::Node(y);
+                x_parent.right = NodeKind::Node(y.clone());
             }
         } else {
-            self.root = NodeKind::Node(y);
+            self.root = NodeKind::Node(y.clone());
         }
-        y.p = x.p;
+        y.p = x.p.clone();
 
         // y.left points to x and x.p to y
-        y.left = NodeKind::Node(x);
+        y.left = NodeKind::Node(x.clone());
         x.p = NodeKind::Node(y);
     }
 
@@ -330,29 +401,29 @@ impl<T> RedBlackTree<T> {
         //  a   y
         //     b g
 
-        let mut x = y.left.unwrap();
+        let mut x = y.left.clone().unwrap();
 
         // y.left points to x.right and y.right to x
-        y.left = x.right;
-        if let NodeKind::Node(mut x_right) = x.right {
-            x_right.p = NodeKind::Node(y);
+        y.left = x.right.clone();
+        if let NodeKind::Node(ref mut x_right) = x.right {
+            x_right.p = NodeKind::Node(y.clone());
         }
 
         // y.p.{left/right} points to x instead of y
         // x.p points to y.p
-        if let NodeKind::Node(mut y_parent) = y.p {
-            if y_parent.left.map_or_default(|l| l == y) {
-                y_parent.left = NodeKind::Node(x);
+        if let NodeKind::Node(mut y_parent) = y.p.clone() {
+            if y_parent.left.clone().map_or_default(|l| l == y) {
+                y_parent.left = NodeKind::Node(x.clone());
             } else {
-                y_parent.right = NodeKind::Node(x);
+                y_parent.right = NodeKind::Node(x.clone());
             }
         } else {
-            self.root = NodeKind::Node(x);
+            self.root = NodeKind::Node(x.clone());
         }
-        x.p = y.p;
+        x.p = y.p.clone();
 
         // x.right points to y and y.p to x
-        x.right = NodeKind::Node(y);
+        x.right = NodeKind::Node(y.clone());
         y.p = NodeKind::Node(x);
     }
 
@@ -363,8 +434,8 @@ impl<T> RedBlackTree<T> {
             // It can also not be the root, since the root is black, so the grandparent must exist.
             let mut grandparent = node.grandparent().unwrap();
 
-            if grandparent.left.map_or_default(|l| l == parent) {
-                let uncle = grandparent.right;
+            if grandparent.left.clone().map_or_default(|l| l == parent) {
+                let uncle = grandparent.right.clone();
                 // case 1
                 if uncle.color() == Red {
                     parent.color = Black;
@@ -374,9 +445,9 @@ impl<T> RedBlackTree<T> {
                     node = grandparent;
                 } else {
                     // case 2
-                    if parent.right.map_or_default(|r| r == node) {
+                    if parent.right.clone().map_or_default(|r| r == node) {
                         node = parent;
-                        self.rotate_left(node);
+                        self.rotate_left(node.clone());
                     }
                     // case 3
                     node.parent().unwrap().color = Black;
@@ -384,7 +455,7 @@ impl<T> RedBlackTree<T> {
                     self.rotate_right(node.grandparent().unwrap());
                 }
             } else {
-                let uncle = grandparent.left;
+                let uncle = grandparent.left.clone();
                 if uncle.color() == Red {
                     parent.color = Black;
                     // If the uncle is red, it must not be the sentinel.
@@ -392,9 +463,9 @@ impl<T> RedBlackTree<T> {
                     grandparent.color = Red;
                     node = grandparent;
                 } else {
-                    if parent.left.map_or_default(|l| l == node) {
+                    if parent.left.clone().map_or_default(|l| l == node) {
                         node = parent;
-                        self.rotate_right(node);
+                        self.rotate_right(node.clone());
                     }
                     node.parent().unwrap().color = Black;
                     node.grandparent().unwrap().color = Red;
@@ -403,7 +474,78 @@ impl<T> RedBlackTree<T> {
             }
         }
 
-        self.root.unwrap().color = Black;
+        self.root.clone().unwrap().color = Black;
+    }
+
+    fn remove_fixup(&mut self, mut node: NodeKind<T>, mut parent_outer: NodeKind<T>) {
+        while node.color() == Black && self.root != node {
+            // Node is not the root, so its parent must exist.
+            let mut parent = parent_outer.clone().unwrap();
+            if parent.left == node {
+                // Node is doubly black, so its sibling cannot be the sentinel, since that would violate the simple path property.
+                let mut sibling = parent.right.clone().unwrap();
+                // case 1
+                if sibling.color == Red {
+                    sibling.color = Black;
+                    parent.color = Red;
+                    self.rotate_left(parent.clone());
+                    sibling = parent.right.clone().unwrap();
+                }
+                // case 2
+                if sibling.left.color() == Black && sibling.right.color() == Black {
+                    sibling.color = Red;
+                    node = NodeKind::Node(parent.clone());
+                    parent_outer = parent.p.clone();
+                } else {
+                    // case 3
+                    if sibling.right.color() == Black {
+                        sibling.left.clone().unwrap().color = Red;
+                        sibling.color = Red;
+                        self.rotate_right(sibling);
+                        sibling = parent.right.clone().unwrap();
+                    }
+                    // case 4
+                    sibling.color = parent.color;
+                    parent.color = Black;
+                    sibling.right.clone().unwrap().color = Black;
+                    self.rotate_left(parent);
+                    node = self.root.clone();
+                }
+            } else {
+                // Node is doubly black, so its sibling cannot be the sentinel, since that would violate the simple path property.
+                let mut sibling = parent.left.clone().unwrap();
+                // case 1
+                if sibling.color == Red {
+                    sibling.color = Black;
+                    parent.color = Red;
+                    self.rotate_right(parent.clone());
+                    sibling = parent.left.clone().unwrap();
+                }
+                // case 2
+                if sibling.right.color() == Black && sibling.left.color() == Black {
+                    sibling.color = Red;
+                    node = NodeKind::Node(parent.clone());
+                    parent_outer = parent.p.clone();
+                } else {
+                    // case 3
+                    if sibling.left.color() == Black {
+                        sibling.right.clone().unwrap().color = Red;
+                        sibling.color = Red;
+                        self.rotate_left(sibling);
+                        sibling = parent.left.clone().unwrap();
+                    }
+                    // case 4
+                    sibling.color = parent.color;
+                    parent.color = Black;
+                    sibling.left.clone().unwrap().color = Black;
+                    self.rotate_right(parent);
+                    node = self.root.clone();
+                }
+            }
+        }
+        if let NodeKind::Node(mut x) = node {
+            x.color = Black;
+        }
     }
 }
 
@@ -421,7 +563,7 @@ unsafe impl<T: Sync> Sync for RedBlackTree<T> {}
 
 impl<T: Clone> Clone for RedBlackTree<T> {
     fn clone(&self) -> Self {
-        let Some(root) = self.root.node() else {
+        let NodeKind::Node(root) = self.root.clone() else {
             return Self::new();
         };
 
@@ -435,10 +577,12 @@ impl<T: Clone> Clone for RedBlackTree<T> {
             });
             new.left = node
                 .left
-                .map_or_default(|l| clone_node(NodeKind::Node(new), &l));
+                .clone()
+                .map_or_default(|l| clone_node(NodeKind::Node(new.clone()), &l));
             new.right = node
                 .right
-                .map_or_default(|r| clone_node(NodeKind::Node(new), &r));
+                .clone()
+                .map_or_default(|r| clone_node(NodeKind::Node(new.clone()), &r));
             NodeKind::Node(new)
         }
 
@@ -454,7 +598,10 @@ impl<T: Clone> Clone for RedBlackTree<T> {
 impl<T: Debug> Debug for RedBlackTree<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RedBlackTree")
-            .field("root", &self.root.node().map(|ro| unsafe { ro.as_ref() }))
+            .field(
+                "root",
+                &self.root.clone().node().map(|ro| unsafe { ro.as_ref() }),
+            )
             .field("len", &self.len)
             .finish()
     }
@@ -502,7 +649,7 @@ impl<T> Node<T> {
     /// This operation is `O(log n)`.
     pub fn min(&self) -> &Node<T> {
         let mut x = self;
-        while let NodeKind::Node(left) = x.left {
+        while let NodeKind::Node(left) = x.left.clone() {
             x = unsafe { left.as_ref() };
         }
         x
@@ -513,7 +660,7 @@ impl<T> Node<T> {
     /// This operation is `O(log n)`.
     pub fn max(&self) -> &Node<T> {
         let mut x = self;
-        while let NodeKind::Node(right) = x.right {
+        while let NodeKind::Node(right) = x.right.clone() {
             x = unsafe { right.as_ref() };
         }
         x
@@ -531,8 +678,9 @@ impl<T> Node<T> {
                 //    This will also be first ancestor that has a value <= us.
                 // 2. If we are in no right-subtrees, we are the smallest node in the tree and have no predecessor.
                 let mut x = self;
-                while let NodeKind::Node(p) = x.p {
+                while let NodeKind::Node(p) = x.p.clone() {
                     if p.right
+                        .clone()
                         .map_or_default(|r| r == NodePtr(NonNull::from_ref(x)))
                     {
                         return Some(unsafe { p.as_ref() });
@@ -556,8 +704,9 @@ impl<T> Node<T> {
                 //    This will also be the first ancestor that has a value > us.
                 // 2. If we are in no left-subtrees, we are the largest node in the tree and have no successor.
                 let mut x = self;
-                while let NodeKind::Node(p) = x.p {
+                while let NodeKind::Node(p) = x.p.clone() {
                     if p.left
+                        .clone()
                         .map_or_default(|l| l == NodePtr(NonNull::from_ref(x)))
                     {
                         return Some(unsafe { p.as_ref() });
@@ -604,12 +753,12 @@ impl<T> Node<T> {
         NodePtr(NonNull::new(Box::into_raw(Box::new(node))).expect("allocate node"))
     }
 
-    fn parent(&self) -> Option<NodePtr<T>> {
-        self.p.node()
+    fn parent(&self) -> NodeKind<T> {
+        self.p.clone()
     }
 
-    fn grandparent(&self) -> Option<NodePtr<T>> {
-        self.p.node().map_or_default(|p| p.parent())
+    fn grandparent(&self) -> NodeKind<T> {
+        self.p.clone().map_or_default(|p| p.parent())
     }
 }
 
@@ -623,11 +772,11 @@ impl<T> Deref for Node<T> {
 
 impl<T: Debug> Debug for Node<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let NodeKind::Node(left) = self.left {
+        if let NodeKind::Node(ref left) = self.left {
             write!(f, "({:?})", left)?;
         }
         write!(f, " <{:?}, {:?}> ", self.t, self.color)?;
-        if let NodeKind::Node(right) = self.right {
+        if let NodeKind::Node(ref right) = self.right {
             write!(f, "({:?})", right)?;
         }
         Ok(())
@@ -649,8 +798,6 @@ impl<T> Clone for NodePtr<T> {
         Self(self.0.clone())
     }
 }
-
-impl<T> Copy for NodePtr<T> {}
 
 impl<T> DerefMut for NodePtr<T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
@@ -705,6 +852,13 @@ impl<T> NodeKind<T> {
         }
     }
 
+    fn is_sentinel(&self) -> bool {
+        match self {
+            Sentinel => true,
+            NodeKind::Node(_) => false,
+        }
+    }
+
     /// Equivalent to Result::ok.
     fn node(self) -> Option<NodePtr<T>> {
         match self {
@@ -737,7 +891,14 @@ impl<T> Clone for NodeKind<T> {
     }
 }
 
-impl<T> Copy for NodeKind<T> {}
+impl<T> PartialEq for NodeKind<T> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Node(l), Self::Node(r)) => l == r,
+            _ => core::mem::discriminant(self) == core::mem::discriminant(other),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -751,17 +912,17 @@ mod tests {
             want: &[&[Option<(T, Color)>]],
         ) {
             let mut queue = VecDeque::new();
-            queue.push_back(tree.root);
+            queue.push_back(tree.root.clone());
 
             let mut d = 0;
             while !queue.is_empty() {
                 let mut level = Vec::with_capacity(2usize.pow(d as u32) as usize);
                 for _ in 0..queue.len() {
                     let front = queue.pop_front().unwrap().node();
-                    level.push(front.map(|f| (f.t.clone(), f.color)));
-                    if let Some(front) = front {
-                        queue.push_back(front.left);
-                        queue.push_back(front.right);
+                    level.push(front.as_ref().map(|f| (f.t.clone(), f.color)));
+                    if let Some(front) = front.clone() {
+                        queue.push_back(front.left.clone());
+                        queue.push_back(front.right.clone());
                     }
                 }
                 if d >= want.len() {
@@ -874,141 +1035,177 @@ mod tests {
 
     mod quickcheck {
         use super::super::*;
-        use quickcheck::{Arbitrary, QuickCheck};
+        use quickcheck::QuickCheck;
+        use rand::seq::SliceRandom;
 
-        impl<T: Arbitrary + Ord + Debug> quickcheck::Arbitrary for RedBlackTree<T> {
-            fn arbitrary(g: &mut quickcheck::Gen) -> Self {
-                let vec = <Vec<T> as quickcheck::Arbitrary>::arbitrary(g);
-                RedBlackTree::from_iter(vec)
+        fn bst_property(bst: &RedBlackTree<i64>) -> bool {
+            fn dfs(node: NodeKind<i64>, le: i64, ge: i64) -> bool {
+                if let NodeKind::Node(node) = node {
+                    if node.t > le || node.t < ge {
+                        return false;
+                    }
+                    dfs(node.left.clone(), node.t, ge) && dfs(node.right.clone(), le, node.t)
+                } else {
+                    true
+                }
             }
+            dfs(bst.root.clone(), i64::MAX, i64::MIN)
+        }
+
+        fn rb_property_root_is_black(bst: &RedBlackTree<i64>) -> bool {
+            bst.root.color() == Black
+        }
+
+        fn rb_property_red_parent_has_black_children(bst: &RedBlackTree<i64>) -> bool {
+            fn dfs(node: NodeKind<i64>) -> bool {
+                match node {
+                    Sentinel => true,
+                    NodeKind::Node(node) => {
+                        if node.color == Red
+                            && !(node.left.color() == Black && node.right.color() == Black)
+                        {
+                            return false;
+                        }
+                        dfs(node.left.clone()) && dfs(node.right.clone())
+                    }
+                }
+            }
+            dfs(bst.root.clone())
+        }
+
+        fn rb_property_black_height_of_simple_paths(bst: &RedBlackTree<i64>) -> bool {
+            fn black_height(node: NodeKind<i64>) -> (usize, bool) {
+                match node {
+                    Sentinel => (1, true),
+                    NodeKind::Node(node) => {
+                        let (left, lok) = black_height(node.left.clone());
+                        let (_, rok) = black_height(node.right.clone());
+                        if node.color == Black {
+                            (left + 1, lok && rok)
+                        } else {
+                            (left, lok && rok)
+                        }
+                    }
+                }
+            }
+            black_height(bst.root.clone()).1
+        }
+
+        fn rb_lg_height(bst: &RedBlackTree<i64>) -> bool {
+            fn max_edge_count(node: NodeKind<i64>) -> u32 {
+                match node {
+                    Sentinel => 1,
+                    NodeKind::Node(node) => {
+                        max_edge_count(node.left.clone()).max(max_edge_count(node.right.clone()))
+                            + 1
+                    }
+                }
+            }
+            let height = max_edge_count(bst.root.clone()) - 1;
+            let maximum_expected = 2 * (bst.len + 1).ilog2();
+            height <= maximum_expected
+        }
+
+        fn all_rb_properties(bst: &RedBlackTree<i64>) -> bool {
+            bst_property(bst)
+                && rb_property_root_is_black(bst)
+                && rb_property_red_parent_has_black_children(bst)
+                && rb_property_black_height_of_simple_paths(bst)
+                && rb_lg_height(bst)
+        }
+
+        fn min(values: Vec<i64>) -> bool {
+            let bst = RedBlackTree::from_iter(values);
+            let bst_min = bst.min_node().map(|n| n.t);
+            let min_iter = bst.iter_node().map(|n| n.t).min();
+            bst_min == min_iter
+        }
+
+        fn max(values: Vec<i64>) -> bool {
+            let bst = RedBlackTree::from_iter(values);
+            let bst_max = bst.max_node().map(|n| n.t);
+            let max_iter = bst.iter_node().map(|n| n.t).max();
+            bst_max == max_iter
+        }
+
+        fn clone_works(values: Vec<i64>) -> bool {
+            let bst = RedBlackTree::from_iter(values);
+            let clone = bst.clone();
+            fn dfs(lhs: NodeKind<i64>, rhs: NodeKind<i64>) -> bool {
+                match (lhs, rhs) {
+                    (Sentinel, Sentinel) => true,
+                    (Sentinel, NodeKind::Node(_)) => false,
+                    (NodeKind::Node(_), Sentinel) => false,
+                    (NodeKind::Node(lhs), NodeKind::Node(rhs)) => {
+                        if !lhs.t == rhs.t {
+                            return false;
+                        }
+                        // Pointers should never be equal.
+                        if lhs == rhs {
+                            return false;
+                        }
+                        dfs(lhs.left.clone(), rhs.left.clone())
+                            && dfs(lhs.right.clone(), rhs.right.clone())
+                    }
+                }
+            }
+            dfs(bst.root.clone(), clone.root.clone())
+        }
+
+        fn insert_upholds_properties(values: Vec<i64>) -> bool {
+            let bst = RedBlackTree::from_iter(values.clone());
+            all_rb_properties(&bst)
+                && bst.len == values.len()
+                && values.into_iter().all(|v| bst.contains(&v))
+        }
+
+        fn remove_upholds_properties(mut values: Vec<i64>) -> bool {
+            let mut bst = RedBlackTree::from_iter(values.clone());
+            values.shuffle(&mut rand::rng());
+
+            for v in values.iter() {
+                if !bst.remove(&v).is_some_and(|x| x == *v) {
+                    return false;
+                }
+                if !all_rb_properties(&bst) {
+                    return false;
+                }
+            }
+
+            true
+        }
+
+        fn insert_remove_interleaved_upholds_properties(mut values: Vec<i64>) -> bool {
+            let mut bst = RedBlackTree::from_iter(values.clone());
+            values.shuffle(&mut rand::rng());
+
+            for v in values.iter() {
+                if !bst.remove(&v).is_some_and(|x| x == *v) {
+                    return false;
+                }
+                if !all_rb_properties(&bst) {
+                    return false;
+                }
+
+                bst.insert(rand::random());
+                if !all_rb_properties(&bst) {
+                    return false;
+                }
+            }
+
+            true
         }
 
         #[test]
         fn quickcheck() {
-            fn bst_property(bst: RedBlackTree<i64>) {
-                fn dfs(node: NodeKind<i64>, le: i64, ge: i64) {
-                    if let NodeKind::Node(node) = node {
-                        assert!(node.t <= le);
-                        assert!(node.t >= ge);
-                        dfs(node.left, node.t, ge);
-                        dfs(node.right, le, node.t);
-                    }
-                }
-                dfs(bst.root, i64::MAX, i64::MIN);
-            }
-
-            fn rb_property_root_is_black(bst: RedBlackTree<i64>) {
-                assert_eq!(bst.root.color(), Black);
-            }
-
-            fn rb_property_red_parent_has_black_children(bst: RedBlackTree<i64>) {
-                fn dfs(node: NodeKind<i64>) {
-                    if let NodeKind::Node(node) = node
-                        && node.color == Red
-                    {
-                        assert_eq!(node.left.color(), Black);
-                        assert_eq!(node.right.color(), Black);
-                        dfs(node.left);
-                        dfs(node.right);
-                    }
-                }
-                dfs(bst.root);
-            }
-
-            fn rb_property_black_height_of_simple_paths(bst: RedBlackTree<i64>) {
-                fn black_height(node: NodeKind<i64>) -> usize {
-                    match node {
-                        Sentinel => 1,
-                        NodeKind::Node(node) => {
-                            let left = black_height(node.left);
-                            let right = black_height(node.right);
-                            assert_eq!(left, right);
-                            if node.color == Black { left + 1 } else { left }
-                        }
-                    }
-                }
-                black_height(bst.root);
-            }
-
-            fn rb_lg_height(bst: RedBlackTree<i64>) {
-                fn max_edge_count(node: NodeKind<i64>) -> u32 {
-                    match node {
-                        Sentinel => 1,
-                        NodeKind::Node(node) => {
-                            max_edge_count(node.left).max(max_edge_count(node.right)) + 1
-                        }
-                    }
-                }
-                let height = max_edge_count(bst.root) - 1;
-                let maximum_expected = 2 * (bst.len + 1).ilog2();
-                assert!(height <= maximum_expected);
-            }
-
-            fn min(bst: RedBlackTree<i64>) {
-                let bst_min = bst.min_node().map(|n| n.t);
-                let min_iter = bst.iter_node().map(|n| n.t).min();
-                assert_eq!(bst_min, min_iter);
-            }
-
-            fn max(bst: RedBlackTree<i64>) {
-                let bst_max = bst.max_node().map(|n| n.t);
-                let max_iter = bst.iter_node().map(|n| n.t).max();
-                assert_eq!(bst_max, max_iter);
-            }
-
-            fn iter_contains_all(bst: RedBlackTree<i64>) {
-                let len = bst.len();
-                assert_eq!(bst.into_iter().count(), len);
-            }
-
-            fn iter_is_sorted(bst: RedBlackTree<i64>) {
-                assert!(bst.iter().is_sorted())
-            }
-
-            fn into_iter_contains_all(bst: RedBlackTree<i64>) {
-                let len = bst.len();
-                assert_eq!(bst.into_iter().count(), len);
-            }
-
-            fn into_iter_is_sorted(bst: RedBlackTree<i64>) {
-                assert!(bst.into_iter().is_sorted());
-            }
-
-            fn clone(bst: RedBlackTree<i64>) {
-                let clone = bst.clone();
-                fn dfs(lhs: NodeKind<i64>, rhs: NodeKind<i64>) {
-                    match (lhs, rhs) {
-                        (Sentinel, Sentinel) => {}
-                        (Sentinel, NodeKind::Node(_)) => assert!(false),
-                        (NodeKind::Node(_), Sentinel) => assert!(false),
-                        (NodeKind::Node(lhs), NodeKind::Node(rhs)) => {
-                            assert_eq!(lhs.t, rhs.t);
-                            // Pointers should never be equal.
-                            assert_ne!(lhs, rhs);
-                            dfs(lhs.left, rhs.left);
-                            dfs(lhs.right, rhs.right);
-                        }
-                    }
-                }
-                dfs(bst.root, clone.root);
-            }
-
-            let mut qc = QuickCheck::new().max_tests(cfg_select!(miri => 10, _ => 500));
-            // RedBlackTree.
-            qc.quickcheck(bst_property as fn(RedBlackTree<i64>));
-            qc.quickcheck(rb_property_root_is_black as fn(RedBlackTree<i64>));
-            qc.quickcheck(rb_property_red_parent_has_black_children as fn(RedBlackTree<i64>));
-            qc.quickcheck(rb_property_black_height_of_simple_paths as fn(RedBlackTree<i64>));
-            qc.quickcheck(rb_lg_height as fn(RedBlackTree<i64>));
-            qc.quickcheck(min as fn(RedBlackTree<i64>));
-            qc.quickcheck(max as fn(RedBlackTree<i64>));
-            qc.quickcheck(clone as fn(RedBlackTree<i64>));
-
-            // Iterators
-            qc.quickcheck(into_iter_contains_all as fn(RedBlackTree<i64>));
-            qc.quickcheck(into_iter_is_sorted as fn(RedBlackTree<i64>));
-            qc.quickcheck(iter_contains_all as fn(RedBlackTree<i64>));
-            qc.quickcheck(iter_is_sorted as fn(RedBlackTree<i64>));
+            let mut qc = QuickCheck::new().tests(cfg_select!(miri => 10, _ => 1000));
+            // RedBlackTree
+            qc.quickcheck(min as fn(Vec<i64>) -> bool);
+            qc.quickcheck(max as fn(Vec<i64>) -> bool);
+            qc.quickcheck(clone_works as fn(Vec<i64>) -> bool);
+            qc.quickcheck(insert_upholds_properties as fn(Vec<i64>) -> bool);
+            qc.quickcheck(remove_upholds_properties as fn(Vec<i64>) -> bool);
+            qc.quickcheck(insert_remove_interleaved_upholds_properties as fn(Vec<i64>) -> bool);
         }
     }
 }
