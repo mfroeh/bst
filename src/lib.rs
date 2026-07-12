@@ -1,155 +1,415 @@
+//! This module implements a binary search tree in the form of a [Red-black tree](https://en.wikipedia.org/wiki/Red–black_tree), which is an approximately balanced binary search tree.
+//!
+//! All [`RedBlackTree`] tree binary search tree operations: [`insert`], [`remove`], [`contains`], [`min`], [`max`], [`predecessor`], [`successor`] have a worst case time complexity of `O(log n)`.
+//!
+//! [`insert`]: RedBlackTree::insert
+//! [`remove`]: RedBlackTree::remove
+//! [`contains`]: RedBlackTree::contains
+//! [`min`]: RedBlackTree::min
+//! [`max`]: RedBlackTree::max
+//! [`predecessor`]: RedBlackTree::predecessor
+//! [`successor`]: RedBlackTree::successor
+//!
+//! # Examples:
+//!
+//! #### Binary Search Tree Operations
+//! ```
+//! use rbt::RedBlackTree;
+//!
+//! let mut rbt: RedBlackTree<i64> = (0..100).map(|x| x * x).collect();
+//!
+//! rbt.insert(-12);
+//! assert!(rbt.contains(&-12));
+//! assert_eq!(rbt.min(), Some(&-12));
+//!
+//! assert_eq!(rbt.remove(&0), Some(0));
+//! assert!(!rbt.contains(&0));
+//!
+//! assert_eq!(*rbt.min().unwrap(), -12);
+//! assert_eq!(*rbt.max().unwrap(), 99 * 99);
+//!
+//! assert_eq!(*rbt.successor(&100).unwrap(), 121);
+//! assert_eq!(*rbt.predecessor(&100).unwrap(), 81);
+//! ```
+//!
+//! #### Iteration
+//! Iterate nodes of the tree in-order (sorted), as `&T`, `&Node<T>` or `T`.
+//! ```
+//! use rbt::{RedBlackTree, Node};
+//!
+//! let rbt = RedBlackTree::from_iter([5, 2, 8, 9, 1]);
+//!
+//! let first_val: Option<&i64> = rbt.iter().next();
+//! assert_eq!(first_val, Some(&1));
+//! let first_node: Option<&Node<i64>> = rbt.iter_node().next();
+//! assert_eq!(first_node.map(|x| **x), Some(1));
+//! let first_owned_val: Option<i64> = rbt.into_iter().next();
+//! assert_eq!(first_owned_val, Some(1));
+//! ```
+//!
+//! #### Subtrees
+//! Work with subtrees using the node API.
+//! ```
+//! use rbt::{RedBlackTree, Node};
+//!
+//! let mut rbt: RedBlackTree<i64> = (0..100).map(|x| x * x).collect();
+//!
+//! let subtree: &Node<i64> = rbt.get_node(&144).unwrap();
+//! assert!(subtree.min().val() <= &144);
+//! assert!(subtree.max().val() >= &144);
+//!
+//! // This also allows for (on average), faster predecessor/successor operations,
+//! // since traversal starts from the node directly.
+//! let predecessor: &Node<i64> = subtree.predecessor().unwrap();
+//! assert_eq!(**predecessor, 121);
+//! assert_eq!(predecessor.successor().unwrap().val(), &144);
+//! ```
+//!
+//! #### [Tree sort](https://en.wikipedia.org/wiki/Tree_sort) in a single line 😀.
+//! Due to the Red-black tree being approximately balanced, this runs in `O(n log n)`.
+//! Though it is still not very efficient, since it requires `n` separate allocations (one per node) and it is also not in-place.
+//! ```
+//! use rbt::RedBlackTree;
+//!
+//! fn treesort<T: Ord>(unsorted: impl IntoIterator<Item = T>) -> Vec<T> {
+//!     RedBlackTree::from_iter(unsorted).into_iter().collect()
+//! }
+//! ```
+
 #![feature(box_into_inner, dropck_eyepatch)]
-#![warn(missing_debug_implementations)]
-use std::{fmt::Debug, marker::PhantomData, ops::Deref, ptr::NonNull};
+#![warn(missing_debug_implementations, missing_docs)]
 
+use std::{
+    borrow::Borrow,
+    fmt::Debug,
+    marker::PhantomData,
+    ops::{Deref, DerefMut},
+    ptr::NonNull,
+};
+
+use crate::{
+    Color::{Black, Red},
+    NodeKind::Sentinel,
+};
+
+/// Iterators over the nodes or values of a [RedBlackTree].
 pub mod iter;
-pub use iter::IterNode;
+pub use iter::{IntoIter, Iter, IterNode};
 
-use crate::iter::Iter;
-
-type NodePtr<T> = NonNull<Node<T>>;
-
-pub struct BinarySearchTree<T> {
-    root: Option<NodePtr<T>>,
+/// A [Red-black tree](https://en.wikipedia.org/wiki/Red–black_tree) which is an approximately balanced binary search tree.
+///
+/// All operations (`insert`, `remove`, `contains`, `min`, `max`, `predecessor`, `successor`)
+/// are bound by the height of the tree, which is `O(log n)`.
+pub struct RedBlackTree<T> {
+    root: NodeKind<T>,
     len: usize,
     // Tell the dropck that we will drop a T.
     _owns_t: PhantomData<T>,
 }
 
 // SAFETY: We don't access the T itself.
-unsafe impl<#[may_dangle] T> Drop for BinarySearchTree<T> {
+unsafe impl<#[may_dangle] T> Drop for RedBlackTree<T> {
     fn drop(&mut self) {
         self.clear();
     }
 }
 
-impl<T> Default for BinarySearchTree<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<T> BinarySearchTree<T> {
+impl<T> RedBlackTree<T> {
+    /// Returns an empty RedBlackTree.
     pub fn new() -> Self {
         Self {
-            root: None,
+            root: NodeKind::Sentinel,
             len: 0,
             _owns_t: PhantomData,
         }
     }
 
-    pub fn insert(&mut self, t: T) -> Option<&Node<T>>
+    /// Inserts the given value into the tree. Duplicates are permitted and will lead to duplicate values in the tree.
+    ///
+    /// This operation is `O(log n)`.
+    pub fn insert(&mut self, t: T)
     where
         T: Ord,
     {
-        let mut parent = None;
-        let mut x = self.root;
-        while let Some(node) = x.map(|x| unsafe { x.as_ref() }) {
+        let mut parent = Sentinel;
+        let mut x = self.root.clone();
+        while let NodeKind::Node(node) = x.clone() {
             parent = x;
             if t <= node.t {
-                x = node.left;
+                x = node.left.clone();
             } else {
-                x = node.right;
+                x = node.right.clone();
             }
         }
 
         self.len += 1;
-        match parent {
-            None => {
-                self.root = Some(Node::new(None, t).as_node_ptr());
-                self.root.map(|ro| unsafe { ro.as_ref() })
+        let node = match parent {
+            Sentinel => {
+                self.root = NodeKind::Node(Node::new(Sentinel, t));
+                self.root.clone().unwrap()
             }
-            Some(mut parent) => {
-                let parent_ref = unsafe { parent.as_mut() };
-                if t <= parent_ref.t {
-                    parent_ref.left = Some(Node::new(Some(parent), t).as_node_ptr());
-                    parent_ref.left.map(|l| unsafe { l.as_ref() })
+            NodeKind::Node(mut parent) => {
+                if t <= parent.t {
+                    parent.left = NodeKind::Node(Node::new(NodeKind::Node(parent.clone()), t));
+                    parent.left.clone().unwrap()
                 } else {
-                    parent_ref.right = Some(Node::new(Some(parent), t).as_node_ptr());
-                    parent_ref.right.map(|r| unsafe { r.as_ref() })
+                    parent.right = NodeKind::Node(Node::new(NodeKind::Node(parent.clone()), t));
+                    parent.right.clone().unwrap()
                 }
             }
-        }
-    }
-
-    pub fn remove(&mut self, t: &T) -> bool
-    where
-        T: Ord,
-    {
-        let Some(node_ptr) = self.find_ptr(t) else {
-            return false;
         };
-        self.remove_node(node_ptr);
-        true
+        self.insert_fixup(node);
+        assert_eq!(self.root.color(), Black);
     }
 
-    pub fn get(&self, t: &T) -> Option<&Node<T>>
+    /// Removes the first in-order node with the given value from the tree, returning the removed value, if there was one to remove.
+    ///
+    /// This operation is `O(log n)`.
+    pub fn remove<Q>(&mut self, q: &Q) -> Option<T>
+    where
+        T: Borrow<Q>,
+        Q: Ord + Eq + ?Sized,
+    {
+        let z = {
+            let mut x = self.root.clone();
+            while let NodeKind::Node(ref node) = x {
+                match q.cmp(node.t.borrow()) {
+                    std::cmp::Ordering::Less => x = node.left.clone(),
+                    std::cmp::Ordering::Equal => break,
+                    std::cmp::Ordering::Greater => x = node.right.clone(),
+                }
+            }
+            if let NodeKind::Node(node) = x {
+                node
+            } else {
+                return None;
+            }
+        };
+
+        fn transplant<T>(
+            tree: &mut RedBlackTree<T>,
+            node: NodePtr<T>,
+            mut with: NodeKind<T>,
+        ) -> (NodeKind<T>, NodeKind<T>) {
+            match node.parent() {
+                Sentinel => tree.root = with.clone(),
+                NodeKind::Node(mut parent) => {
+                    if parent.left.clone().map_or_default(|l| l == node) {
+                        parent.left = with.clone();
+                    } else {
+                        parent.right = with.clone();
+                    }
+                }
+            };
+            if let NodeKind::Node(ref mut with) = with {
+                with.p = node.parent();
+            }
+            (with, node.parent())
+        }
+
+        let mut y_original_color = z.color;
+
+        // If z had less than two children, replacement is the node we moved in place of z.
+        // Otherwise, replacement is the original right node of the successor of z, before we moved zs successor in place of z.
+        // It might be the sentinel, but we still need its parent for remove_fixup, so we carry it.
+        let (replacement, replacement_parent) = if z.left.is_sentinel() {
+            transplant(self, z.clone(), z.right.clone())
+        } else if z.right.is_sentinel() {
+            transplant(self, z.clone(), z.left.clone())
+        } else {
+            let mut left = z.left.clone().unwrap();
+            let mut right = z.right.clone().unwrap();
+
+            let mut successor = {
+                let mut succ = right.clone();
+                while let NodeKind::Node(left) = succ.left.clone() {
+                    succ = left;
+                }
+                succ
+            };
+            y_original_color = successor.color;
+
+            let successor_right = successor.right.clone();
+            let (replacement, replacement_parent) = if successor != right {
+                let (successor_right, successor_right_parent) =
+                    transplant(self, successor.clone(), successor_right);
+                successor.right = NodeKind::Node(right.clone());
+                right.p = NodeKind::Node(successor.clone());
+                (successor_right, successor_right_parent)
+            } else {
+                (successor_right, NodeKind::Node(successor.clone()))
+            };
+
+            transplant(self, z.clone(), NodeKind::Node(successor.clone()));
+            successor.left = NodeKind::Node(left.clone());
+            left.p = NodeKind::Node(successor.clone());
+            successor.color = z.color;
+            (replacement, replacement_parent)
+        };
+
+        if y_original_color == Black {
+            self.remove_fixup(replacement, replacement_parent);
+        };
+        self.len -= 1;
+        Some(Box::into_inner(unsafe { Box::from_raw(z.0.as_ptr()) }).t)
+    }
+
+    /// Returns the minimum value.
+    ///
+    /// This operation is `O(log n)`.
+    /// To obtain the node with the minimum value `&Node<T>` use `max_node()`.
+    pub fn min(&self) -> Option<&T> {
+        self.min_node().map(|n| &n.t)
+    }
+
+    /// Returns the maximum value.
+    ///
+    /// This operation is `O(log n)`.
+    /// To obtain the node with the maximum value, use `max_node()`.
+    pub fn max(&self) -> Option<&T> {
+        self.max_node().map(|n| &n.t)
+    }
+
+    /// Returns the predecessor value, which is the previous in-order value, of the given value.
+    ///
+    /// This operation is `O(log n)`.
+    /// To obtain the predecessor node, use `get_node(t).map_or_default(|n| n.predecessor())`.
+    pub fn predecessor<'t>(&self, t: &'t T) -> Option<&T>
     where
         T: Ord,
     {
-        let mut x = self.root;
-        while let Some(node) = x.map(|x| unsafe { x.as_ref() }) {
-            match t.cmp(&node.t) {
-                std::cmp::Ordering::Less => x = node.left,
-                std::cmp::Ordering::Equal => return Some(node),
-                std::cmp::Ordering::Greater => x = node.right,
-            }
-        }
-        None
+        self.get_node(t)
+            .map_or_default(|n| n.predecessor())
+            .map(|n| &n.t)
     }
 
-    pub fn min(&self) -> Option<&Node<T>> {
-        self.root.map(|r| unsafe { r.as_ref() }.min())
+    /// Returns the successor value, which is the next in-order value, of the given value.
+    ///
+    /// This operation is `O(log n)`.
+    /// To obtain the successor node, use `get_node(t).map_or_default(|n| n.successor())`.
+    pub fn successor<'t>(&self, t: &'t T) -> Option<&T>
+    where
+        T: Ord,
+    {
+        self.get_node(t)
+            .map_or_default(|n| n.successor())
+            .map(|n| &n.t)
     }
 
-    pub fn max(&self) -> Option<&Node<T>> {
-        self.root.map(|r| unsafe { r.as_ref() }.max())
-    }
-
+    /// Returns `true` if the tree contains the given value.
+    ///
+    /// This operation is `O(log n)`.
     pub fn contains(&self, t: &T) -> bool
     where
         T: Ord,
     {
-        self.get(t).is_some()
+        self.get_node(t).is_some()
     }
 
+    /// Removes all values from the tree.
+    ///
+    /// This operation is `O(n)` and is equivalent to dropping the tree and creating a new one.
     pub fn clear(&mut self) {
         let mut stack = Vec::new();
-        if let Some(root) = self.root.take() {
+        if let NodeKind::Node(root) = self.root.clone() {
             stack.push(root);
         }
-        while let Some(top) = stack.pop().map(|mut t| unsafe { t.as_mut() }) {
-            if let Some(left) = top.left {
+        self.root = Sentinel;
+        while let Some(mut top) = stack.pop() {
+            if let NodeKind::Node(left) = top.left.clone() {
                 stack.push(left);
             }
-            if let Some(right) = top.right {
+            if let NodeKind::Node(right) = top.right.clone() {
                 stack.push(right);
             }
-            drop(unsafe { Box::from_raw(NonNull::from_mut(top).as_ptr()) });
+            drop(unsafe { Box::from_raw(NonNull::from_mut(top.0.as_mut()).as_ptr()) });
         }
         self.len = 0;
     }
 
-    pub fn root(&self) -> Option<&Node<T>> {
-        self.root.map(|ro| unsafe { ro.as_ref() })
+    /// Returns the root value of the tree.
+    ///
+    /// This operation is `O(1)`.
+    /// To obtain the root node, use `root_node()`.
+    pub fn root(&self) -> Option<&T> {
+        self.root_node().map(|ro| &ro.t)
     }
 
+    /// Returns the number of elements in the tree.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Returns `true` if the tree contains no elements.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Returns an in-order iterator over shared references of the values in the tree.
+    ///
+    /// Iterator creation is `O(1)`.
     pub fn iter(&self) -> Iter<'_, T> {
         Iter {
             iter_node: self.iter_node(),
         }
     }
+}
 
+impl<T> RedBlackTree<T> {
+    /// Finds the node with the given value in the tree and returns it, if it exists.
+    ///
+    /// This operation is `O(n)`.
+    /// If you only need to know whether the value exists, use `contains()`.
+    pub fn get_node<'a, Q>(&'a self, q: &Q) -> Option<&'a Node<T>>
+    where
+        T: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        let mut x = self.root.clone();
+        while let NodeKind::Node(node) = x {
+            match q.cmp(node.t.borrow()) {
+                std::cmp::Ordering::Less => x = node.left.clone(),
+                std::cmp::Ordering::Equal => return Some(unsafe { node.as_ref() }),
+                std::cmp::Ordering::Greater => x = node.right.clone(),
+            }
+        }
+        None
+    }
+
+    /// Returns the node with the minimum value.
+    ///
+    /// This operation is `O(log n)`.
+    /// To obtain the value directly, use `min`.
+    pub fn min_node(&self) -> Option<&Node<T>> {
+        self.root
+            .clone()
+            .node()
+            .map(|ro| unsafe { ro.as_ref() }.min())
+    }
+
+    /// Returns the node with the maximum value.
+    ///
+    /// This operation is `O(log n)`.
+    /// To obtain the value directly, use `max`.
+    pub fn max_node(&self) -> Option<&Node<T>> {
+        self.root
+            .clone()
+            .node()
+            .map(|ro| unsafe { ro.as_ref() }.max())
+    }
+
+    /// Returns the root value of the tree.
+    ///
+    /// This operation is `O(1)`.
+    pub fn root_node(&self) -> Option<&Node<T>> {
+        self.root.clone().node().map(|ro| unsafe { ro.as_ref() })
+    }
+
+    /// Returns an in-order iterator over shared references of the nodes in the tree.
+    ///
+    /// Iterator creation is `O(1)`.
     pub fn iter_node(&self) -> IterNode<'_, T> {
-        if let Some(root) = self.root {
+        if let NodeKind::Node(root) = self.root.clone() {
             unsafe { root.as_ref() }.iter_node()
         } else {
             IterNode { stack: vec![] }
@@ -157,125 +417,258 @@ impl<T> BinarySearchTree<T> {
     }
 }
 
-impl<T> BinarySearchTree<T> {
-    fn find_ptr(&self, t: &T) -> Option<NodePtr<T>>
-    where
-        T: Ord,
-    {
-        let mut x = self.root;
-        while let Some(node) = x.map(|mut x| unsafe { x.as_mut() }) {
-            match t.cmp(&node.t) {
-                std::cmp::Ordering::Less => x = node.left,
-                std::cmp::Ordering::Equal => return Some(NonNull::from_mut(node)),
-                std::cmp::Ordering::Greater => x = node.right,
-            }
+impl<T> RedBlackTree<T> {
+    fn rotate_left(&mut self, mut x: NodePtr<T>) {
+        //    x
+        //  a   y
+        //     b g
+        // turns into
+        //    y
+        //  x   g
+        // a b
+
+        let mut y = x.right.clone().unwrap();
+
+        // x.right points to y.left and y.left to x
+        x.right = y.left.clone();
+        if let NodeKind::Node(ref mut y_left) = y.left {
+            y_left.p = NodeKind::Node(x.clone());
         }
-        None
+
+        // x.p.{left/right} points to y instead of x
+        // y.p points to x.p
+        if let NodeKind::Node(mut x_parent) = x.p.clone() {
+            if x_parent.left.clone().map_or_default(|l| l == x) {
+                x_parent.left = NodeKind::Node(y.clone());
+            } else {
+                x_parent.right = NodeKind::Node(y.clone());
+            }
+        } else {
+            self.root = NodeKind::Node(y.clone());
+        }
+        y.p = x.p.clone();
+
+        // y.left points to x and x.p to y
+        y.left = NodeKind::Node(x.clone());
+        x.p = NodeKind::Node(y);
     }
 
-    fn remove_node(&mut self, node_ptr: NodePtr<T>) {
-        // Transplants the subtree rooted in `with` in-place of `node`, removing `node` from the tree.
-        // Note that this makes the subtree defined by `node` inaccessible, unless `with` makes it accessible.
-        // Also note that `with` can be None.
-        let transplant =
-            |tree: &mut BinarySearchTree<T>, node: NodePtr<T>, with: Option<NodePtr<T>>| {
-                let node_ref = unsafe { node.as_ref() };
-                if let Some(parent) = node_ref.p.map(|mut p| unsafe { p.as_mut() }) {
-                    let is_left_child = parent.left.is_some_and(|l| l == node);
-                    if is_left_child {
-                        parent.left = with;
-                    } else {
-                        parent.right = with;
-                    }
-                } else {
-                    tree.root = with;
-                };
+    fn rotate_right(&mut self, mut y: NodePtr<T>) {
+        //    y
+        //  x   g
+        // a b
+        // turns into
+        //    x
+        //  a   y
+        //     b g
 
-                if let Some(with) = with.map(|mut w| unsafe { w.as_mut() }) {
-                    with.p = node_ref.p;
+        let mut x = y.left.clone().unwrap();
+
+        // y.left points to x.right and y.right to x
+        y.left = x.right.clone();
+        if let NodeKind::Node(ref mut x_right) = x.right {
+            x_right.p = NodeKind::Node(y.clone());
+        }
+
+        // y.p.{left/right} points to x instead of y
+        // x.p points to y.p
+        if let NodeKind::Node(mut y_parent) = y.p.clone() {
+            if y_parent.left.clone().map_or_default(|l| l == y) {
+                y_parent.left = NodeKind::Node(x.clone());
+            } else {
+                y_parent.right = NodeKind::Node(x.clone());
+            }
+        } else {
+            self.root = NodeKind::Node(x.clone());
+        }
+        x.p = y.p.clone();
+
+        // x.right points to y and y.p to x
+        x.right = NodeKind::Node(y.clone());
+        y.p = NodeKind::Node(x);
+    }
+
+    fn insert_fixup(&mut self, mut node: NodePtr<T>) {
+        while node.p.color() == Red {
+            // If the parent is red, it can't be the sentinel.
+            let mut parent = node.parent().unwrap();
+            // It can also not be the root, since the root is black, so the grandparent must exist.
+            let mut grandparent = node.grandparent().unwrap();
+
+            if grandparent.left.clone().map_or_default(|l| l == parent) {
+                let uncle = grandparent.right.clone();
+                // case 1
+                if uncle.color() == Red {
+                    parent.color = Black;
+                    // If the uncle is red, it must not be the sentinel.
+                    uncle.unwrap().color = Black;
+                    grandparent.color = Red;
+                    node = grandparent;
+                } else {
+                    // case 2
+                    if parent.right.clone().map_or_default(|r| r == node) {
+                        node = parent;
+                        self.rotate_left(node.clone());
+                    }
+                    // case 3
+                    node.parent().unwrap().color = Black;
+                    node.grandparent().unwrap().color = Red;
+                    self.rotate_right(node.grandparent().unwrap());
                 }
-            };
-
-        let node = unsafe { node_ptr.as_ref() };
-        match (node.left, node.right) {
-            (None, None) => transplant(self, node_ptr, None),
-            (None, Some(right)) => transplant(self, node_ptr, Some(right)),
-            (Some(left), None) => transplant(self, node_ptr, Some(left)),
-            (Some(mut left), Some(mut right)) => {
-                let mut successor_ptr = {
-                    let mut x = right;
-                    while let Some(left) = unsafe { x.as_ref() }.left {
-                        x = left;
-                    }
-                    x
-                };
-
-                if successor_ptr == right {
-                    transplant(self, node_ptr, Some(successor_ptr));
-                    // Since successor is the successor of node, it cannot have a left child.
-                    unsafe { successor_ptr.as_mut() }.left = Some(left);
-                    unsafe { left.as_mut() }.p = Some(successor_ptr);
+            } else {
+                let uncle = grandparent.left.clone();
+                if uncle.color() == Red {
+                    parent.color = Black;
+                    // If the uncle is red, it must not be the sentinel.
+                    uncle.unwrap().color = Black;
+                    grandparent.color = Red;
+                    node = grandparent;
                 } else {
-                    // Temporarily remove successor from the tree and move its right subtree in its place.
-                    // Since successor has no left child, we are done here.
-                    transplant(self, successor_ptr, unsafe { successor_ptr.as_ref() }.right);
-
-                    // Then replace node with successor.
-                    transplant(self, node_ptr, Some(successor_ptr));
-                    // Since successor is the successor of node, it cannot have a left child.
-                    unsafe { successor_ptr.as_mut() }.left = Some(left);
-                    unsafe { left.as_mut() }.p = Some(successor_ptr);
-                    // Since successor was not the immediate right child of node, make its right child be the right child of node.
-                    unsafe { successor_ptr.as_mut() }.right = Some(right);
-                    unsafe { right.as_mut() }.p = Some(successor_ptr);
+                    if parent.left.clone().map_or_default(|l| l == node) {
+                        node = parent;
+                        self.rotate_right(node.clone());
+                    }
+                    node.parent().unwrap().color = Black;
+                    node.grandparent().unwrap().color = Red;
+                    self.rotate_left(node.grandparent().unwrap());
                 }
             }
         }
-        self.len -= 1;
-        drop(unsafe { Box::from_raw(node_ptr.as_ptr()) });
+
+        self.root.clone().unwrap().color = Black;
+    }
+
+    fn remove_fixup(&mut self, mut node: NodeKind<T>, mut parent_outer: NodeKind<T>) {
+        while node.color() == Black && self.root != node {
+            // Node is not the root, so its parent must exist.
+            let mut parent = parent_outer.clone().unwrap();
+            if parent.left == node {
+                // Node is doubly black, so its sibling cannot be the sentinel, since that would violate the simple path property.
+                let mut sibling = parent.right.clone().unwrap();
+                // case 1
+                if sibling.color == Red {
+                    sibling.color = Black;
+                    parent.color = Red;
+                    self.rotate_left(parent.clone());
+                    sibling = parent.right.clone().unwrap();
+                }
+                // case 2
+                if sibling.left.color() == Black && sibling.right.color() == Black {
+                    sibling.color = Red;
+                    node = NodeKind::Node(parent.clone());
+                    parent_outer = parent.p.clone();
+                } else {
+                    // case 3
+                    if sibling.right.color() == Black {
+                        sibling.left.clone().unwrap().color = Red;
+                        sibling.color = Red;
+                        self.rotate_right(sibling);
+                        sibling = parent.right.clone().unwrap();
+                    }
+                    // case 4
+                    sibling.color = parent.color;
+                    parent.color = Black;
+                    sibling.right.clone().unwrap().color = Black;
+                    self.rotate_left(parent);
+                    node = self.root.clone();
+                }
+            } else {
+                // Node is doubly black, so its sibling cannot be the sentinel, since that would violate the simple path property.
+                let mut sibling = parent.left.clone().unwrap();
+                // case 1
+                if sibling.color == Red {
+                    sibling.color = Black;
+                    parent.color = Red;
+                    self.rotate_right(parent.clone());
+                    sibling = parent.left.clone().unwrap();
+                }
+                // case 2
+                if sibling.right.color() == Black && sibling.left.color() == Black {
+                    sibling.color = Red;
+                    node = NodeKind::Node(parent.clone());
+                    parent_outer = parent.p.clone();
+                } else {
+                    // case 3
+                    if sibling.left.color() == Black {
+                        sibling.right.clone().unwrap().color = Red;
+                        sibling.color = Red;
+                        self.rotate_left(sibling);
+                        sibling = parent.left.clone().unwrap();
+                    }
+                    // case 4
+                    sibling.color = parent.color;
+                    parent.color = Black;
+                    sibling.left.clone().unwrap().color = Black;
+                    self.rotate_right(parent);
+                    node = self.root.clone();
+                }
+            }
+        }
+        if let NodeKind::Node(mut x) = node {
+            x.color = Black;
+        }
     }
 }
 
-impl<T: Clone> Clone for BinarySearchTree<T> {
+impl<T> Default for RedBlackTree<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// SAFETY: The nodes are allocated via Box, which is Send if T: Send.
+unsafe impl<T: Send> Send for RedBlackTree<T> {}
+// SAFETY: There is no interior mutability of T.
+// Mutation requires &mut RedBlackTree, so &T can be shared accross threads.
+unsafe impl<T: Sync> Sync for RedBlackTree<T> {}
+
+impl<T: Clone> Clone for RedBlackTree<T> {
     fn clone(&self) -> Self {
-        let Some(root) = self.root else {
-            return Self {
-                root: None,
-                len: 0,
-                _owns_t: PhantomData,
-            };
+        let NodeKind::Node(root) = self.root.clone() else {
+            return Self::new();
         };
 
-        fn clone_node<T: Clone>(p: Option<NodePtr<T>>, node: &Node<T>) -> NodePtr<T> {
-            let mut new = Node::new(p, node.t.clone()).as_node_ptr();
-            unsafe { new.as_mut() }.left = node
+        fn clone_node<T: Clone>(p: NodeKind<T>, node: &Node<T>) -> NodeKind<T> {
+            let mut new = Node::as_node_ptr(Node {
+                p,
+                t: node.t.clone(),
+                left: Sentinel,
+                right: Sentinel,
+                color: node.color,
+            });
+            new.left = node
                 .left
-                .map(|l| clone_node(Some(new), unsafe { l.as_ref() }));
-            unsafe { new.as_mut() }.right = node
+                .clone()
+                .map_or_default(|l| clone_node(NodeKind::Node(new.clone()), &l));
+            new.right = node
                 .right
-                .map(|r| clone_node(Some(new), unsafe { r.as_ref() }));
-            new
+                .clone()
+                .map_or_default(|r| clone_node(NodeKind::Node(new.clone()), &r));
+            NodeKind::Node(new)
         }
 
-        let root = clone_node(None, unsafe { root.as_ref() });
+        let root = clone_node(Sentinel, &root);
         Self {
             len: self.len,
-            root: Some(root),
+            root: root,
             _owns_t: PhantomData,
         }
     }
 }
 
-impl<T: Debug> Debug for BinarySearchTree<T> {
+impl<T: Debug> Debug for RedBlackTree<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BinarySearchTree")
-            .field("root", &self.root.map(|ro| unsafe { ro.as_ref() }))
+        f.debug_struct("RedBlackTree")
+            .field(
+                "root",
+                &self.root.clone().node().map(|ro| unsafe { ro.as_ref() }),
+            )
             .field("len", &self.len)
             .finish()
     }
 }
 
-impl<A: Ord> Extend<A> for BinarySearchTree<A> {
+impl<A: Ord> Extend<A> for RedBlackTree<A> {
     fn extend<T: IntoIterator<Item = A>>(&mut self, iter: T) {
         for t in iter {
             self.insert(t);
@@ -283,77 +676,103 @@ impl<A: Ord> Extend<A> for BinarySearchTree<A> {
     }
 }
 
-impl<A: Ord> FromIterator<A> for BinarySearchTree<A> {
+impl<A: Ord> FromIterator<A> for RedBlackTree<A> {
     fn from_iter<T: IntoIterator<Item = A>>(iter: T) -> Self {
-        let mut bst = BinarySearchTree::new();
+        let mut rbt = RedBlackTree::new();
         for t in iter {
-            bst.insert(t);
+            rbt.insert(t);
         }
-        bst
+        rbt
     }
 }
 
+/// A node in a [RedBlackTree].
+///
+/// The only publically available field is the contained value `t`, which can also be obtained through `val()`.
+/// `Node<T>` implements `Deref<Target = T>`, so you can use `&Node<T>` in place of `&T` through deref-coercion.
 pub struct Node<T> {
-    p: Option<NodePtr<T>>,
+    p: NodeKind<T>,
+    /// The value contained in the Node.
     pub t: T,
-    left: Option<NodePtr<T>>,
-    right: Option<NodePtr<T>>,
+    left: NodeKind<T>,
+    right: NodeKind<T>,
+    color: Color,
 }
 
 impl<T> Node<T> {
+    /// Returns a shared reference to the value contained in the node.
+    pub fn val(&self) -> &T {
+        &self.t
+    }
+
+    /// Returns the minimum value in this subtree.
+    ///
+    /// This operation is `O(log n)`.
     pub fn min(&self) -> &Node<T> {
         let mut x = self;
-        while let Some(left) = x.left.map(|l| unsafe { l.as_ref() }) {
-            x = left;
+        while let NodeKind::Node(left) = x.left.clone() {
+            x = unsafe { left.as_ref() };
         }
         x
     }
 
+    /// Returns the maximum value in this subtree.
+    ///
+    /// This operation is `O(log n)`.
     pub fn max(&self) -> &Node<T> {
         let mut x = self;
-        while let Some(right) = x.right.map(|r| unsafe { r.as_ref() }) {
-            x = right;
+        while let NodeKind::Node(right) = x.right.clone() {
+            x = unsafe { right.as_ref() };
         }
         x
     }
 
-    pub fn predecessor(&self) -> Option<&Node<T>>
-    where
-        T: Ord,
-    {
-        match self.left.map(|l| unsafe { l.as_ref() }) {
-            Some(left) => Some(left.max()),
-            None => {
+    /// Returns the predecessor node, which is the previous in-order node and is not necessarily within the sub-tree defined by the current node.
+    ///
+    /// This operation is at-worst `O(log n)`.
+    pub fn predecessor(&self) -> Option<&Node<T>> {
+        match self.left {
+            NodeKind::Node(ref left) => Some(Node::max(left)),
+            Sentinel => {
                 // If we dont have a left subtree, there are two options:
                 // 1. If we, or one of our ancestors, forms a right-subtree, then that ancestor is the predecessor.
                 //    This will also be first ancestor that has a value <= us.
                 // 2. If we are in no right-subtrees, we are the smallest node in the tree and have no predecessor.
                 let mut x = self;
-                while let Some(p) = x.p.map(|p| unsafe { p.as_ref() }) {
-                    if p.right.is_some_and(|r| r == NonNull::from_ref(x)) {
-                        return Some(p);
+                while let NodeKind::Node(p) = x.p.clone() {
+                    if p.right
+                        .clone()
+                        .map_or_default(|r| r == NodePtr(NonNull::from_ref(x)))
+                    {
+                        return Some(unsafe { p.as_ref() });
                     }
-                    x = p;
+                    x = unsafe { p.as_ref() };
                 }
                 None
             }
         }
     }
 
+    /// Returns the successor node, which is the previous in-order node and is not necessarily within the sub-tree defined by the current node.
+    ///
+    /// This operation is at-worst `O(log n)`.
     pub fn successor(&self) -> Option<&Node<T>> {
-        match self.right.map(|r| unsafe { r.as_ref() }) {
-            Some(right) => Some(right.min()),
-            None => {
+        match self.right {
+            NodeKind::Node(ref right) => Some(Node::min(right)),
+            Sentinel => {
                 // If we dont have a right subtree, there are two options:
                 // 1. If we are, or one of our ancestors, forms a left-subtree, then that ancestor is the successor.
                 //    This will also be the first ancestor that has a value > us.
                 // 2. If we are in no left-subtrees, we are the largest node in the tree and have no successor.
                 let mut x = self;
-                while let Some(p) = x.p.map(|p| unsafe { p.as_ref() }) {
-                    if p.left.is_some_and(|l| l == NonNull::from_ref(x)) {
-                        return Some(p);
+                while let NodeKind::Node(p) = x.p.clone() {
+                    if p.left
+                        .clone()
+                        .map_or_default(|l| l == NodePtr(NonNull::from_ref(x)))
+                    {
+                        return Some(unsafe { p.as_ref() });
                     }
-                    x = p;
+                    x = unsafe { p.as_ref() };
                 }
 
                 None
@@ -361,12 +780,18 @@ impl<T> Node<T> {
         }
     }
 
+    /// Returns an in-order iterator over shared references of the values in this sub-tree.
+    ///
+    /// Iterator creation is `O(1)`.
     pub fn iter(&self) -> Iter<'_, T> {
         Iter {
             iter_node: self.iter_node(),
         }
     }
 
+    /// Returns an in-order iterator over shared references of the nodes in this sub-tree.
+    ///
+    /// Iterator creation is `O(1)`.
     pub fn iter_node(&self) -> IterNode<'_, T> {
         IterNode {
             stack: vec![(self, false)],
@@ -375,17 +800,26 @@ impl<T> Node<T> {
 }
 
 impl<T> Node<T> {
-    fn new(p: Option<NodePtr<T>>, t: T) -> Self {
-        Self {
-            left: None,
-            right: None,
+    fn new(p: NodeKind<T>, t: T) -> NodePtr<T> {
+        Node::as_node_ptr(Self {
+            left: Sentinel,
+            right: Sentinel,
             p,
             t,
-        }
+            color: Red,
+        })
     }
 
-    fn as_node_ptr(self) -> NodePtr<T> {
-        NonNull::new(Box::into_raw(Box::new(self))).expect("allocate node")
+    fn as_node_ptr(node: Node<T>) -> NodePtr<T> {
+        NodePtr(NonNull::new(Box::into_raw(Box::new(node))).expect("allocate node"))
+    }
+
+    fn parent(&self) -> NodeKind<T> {
+        self.p.clone()
+    }
+
+    fn grandparent(&self) -> NodeKind<T> {
+        self.p.clone().map_or_default(|p| p.parent())
     }
 }
 
@@ -405,270 +839,452 @@ impl<T: PartialEq> PartialEq for Node<T> {
 
 impl<T: Eq> Eq for Node<T> {}
 
-impl<T: Ord> PartialOrd for Node<T> {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
 impl<T: Ord> Ord for Node<T> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.t.cmp(&other.t)
     }
 }
 
+impl<T: Ord> PartialOrd for Node<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 impl<T: Debug> Debug for Node<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(left) = self.left.map(|l| unsafe { l.as_ref() }) {
+        if let NodeKind::Node(ref left) = self.left {
             write!(f, "({:?})", left)?;
         }
-        write!(f, " {:?} ", self.t)?;
-        if let Some(right) = self.right.map(|r| unsafe { r.as_ref() }) {
+        write!(f, " <{:?}, {:?}> ", self.t, self.color)?;
+        if let NodeKind::Node(ref right) = self.right {
             write!(f, "({:?})", right)?;
         }
         Ok(())
     }
 }
 
-#[cfg(test)]
-impl quickcheck::Arbitrary for BinarySearchTree<i64> {
-    fn arbitrary(g: &mut quickcheck::Gen) -> Self {
-        let vec = <Vec<i64> as quickcheck::Arbitrary>::arbitrary(g);
-        dbg!(&vec);
-        let mut bst = BinarySearchTree::new();
-        for v in vec {
-            bst.insert(v);
+struct NodePtr<T>(NonNull<Node<T>>);
+
+impl<T> PartialEq for NodePtr<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<T> Eq for NodePtr<T> {}
+
+impl<T> Clone for NodePtr<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> DerefMut for NodePtr<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        unsafe { self.0.as_mut() }
+    }
+}
+
+impl<T> Deref for NodePtr<T> {
+    type Target = Node<T>;
+
+    fn deref(&self) -> &Self::Target {
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl<T: Debug> Debug for NodePtr<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", unsafe { self.0.as_ref() })
+    }
+}
+
+impl<T> NodePtr<T> {
+    /// Returns the NodePtr as a reference with arbitrary lifetime.
+    /// Invariant: The caller must ensure that the lifetime is tied to a shared reference to the tree.
+    unsafe fn as_ref<'a>(&self) -> &'a Node<T> {
+        // SAFETY: If the caller upholds the invariant, the reference cannot be stale and we cannot violate aliasing rules, since deallocating a node requires &mut RedBlackTree.
+        // The reference is guaranteed to be aligned and non-null, since it the backing Node<T> was allocated using Box::new.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Color {
+    Red,
+    Black,
+}
+
+#[derive(Debug, Default)]
+enum NodeKind<T> {
+    #[default]
+    Sentinel,
+    Node(NodePtr<T>),
+}
+
+impl<T> NodeKind<T> {
+    fn color(&self) -> Color {
+        match self {
+            NodeKind::Sentinel => Black,
+            NodeKind::Node(node) => node.color,
         }
-        bst
+    }
+
+    fn is_sentinel(&self) -> bool {
+        match self {
+            Sentinel => true,
+            NodeKind::Node(_) => false,
+        }
+    }
+
+    /// Equivalent to Result::ok.
+    fn node(self) -> Option<NodePtr<T>> {
+        match self {
+            Sentinel => None,
+            NodeKind::Node(node) => Some(node),
+        }
+    }
+
+    fn map_or_default<U: Default>(self, f: impl FnOnce(NodePtr<T>) -> U) -> U {
+        match self {
+            Sentinel => U::default(),
+            NodeKind::Node(node) => f(node),
+        }
+    }
+
+    fn unwrap(self) -> NodePtr<T> {
+        match self {
+            Sentinel => panic!("expected Node, but got Sentinel"),
+            NodeKind::Node(node) => node,
+        }
+    }
+}
+
+impl<T> Clone for NodeKind<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Sentinel => Self::Sentinel,
+            Self::Node(node_ptr) => Self::Node(node_ptr.clone()),
+        }
+    }
+}
+
+impl<T> PartialEq for NodeKind<T> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Node(l), Self::Node(r)) => l == r,
+            _ => core::mem::discriminant(self) == core::mem::discriminant(other),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    mod bst {
+
+    mod rbt {
         use super::super::*;
-        use quickcheck_macros::quickcheck;
+        use std::collections::VecDeque;
 
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn min(bst: BinarySearchTree<i64>) -> bool {
-            let bst_min = bst.min();
-            let min_iter = bst.iter_node().min();
-            bst_min == min_iter
-        }
+        fn assert_tree_equal<T: PartialEq + Debug + Clone>(
+            tree: &RedBlackTree<T>,
+            want: &[&[Option<(T, Color)>]],
+        ) {
+            let mut queue = VecDeque::new();
+            queue.push_back(tree.root.clone());
 
-        #[quickcheck]
-        #[cfg_attr(miri, ignore)]
-        fn max(bst: BinarySearchTree<i64>) -> bool {
-            let bst_max = bst.max();
-            let max_iter = bst.iter_node().max();
-            bst_max == max_iter
-        }
-
-        #[test]
-        fn remove_leaf() {
-            let mut bst = BinarySearchTree::from_iter([2, 4]);
-            bst.remove(&4);
-
-            assert_eq!(bst.len(), 1);
-            let root = bst.get(&2);
-            assert!(root.is_some());
-            let root = root.unwrap();
-            assert!(root.p.is_none());
-
-            assert!(root.left.is_none());
-            assert!(root.right.is_none());
+            let mut d = 0;
+            while !queue.is_empty() {
+                let mut level = Vec::with_capacity(2usize.pow(d as u32) as usize);
+                for _ in 0..queue.len() {
+                    let front = queue.pop_front().unwrap().node();
+                    level.push(front.as_ref().map(|f| (f.t.clone(), f.color)));
+                    if let Some(front) = front.clone() {
+                        queue.push_back(front.left.clone());
+                        queue.push_back(front.right.clone());
+                    }
+                }
+                if d >= want.len() {
+                    return;
+                }
+                assert_eq!(&level, want[d]);
+                d += 1;
+            }
         }
 
         #[test]
-        fn remove_leaf_root() {
-            let mut bst = BinarySearchTree::from_iter([2]);
-            bst.remove(&2);
+        fn insert_with_all_fixup_cases() {
+            let mut rbt = RedBlackTree::from_iter([11, 2, 14, 1, 7, 15, 5, 8]);
+            #[rustfmt::skip]
+            assert_tree_equal(
+                &rbt,
+                &[
+                    &[Some((11, Black))],
+                    &[Some((2, Red)), Some((14, Black))],
+                    &[Some((1, Black)), Some((7, Black)), None, Some((15, Red))],
+                    &[None, None, Some((5, Red)), Some((8, Red)), None, None],
+                ],
+            );
 
-            assert!(bst.is_empty());
-            let root = bst.get(&2);
-            assert!(root.is_none());
-        }
+            // when
+            rbt.insert(4);
 
-        #[test]
-        fn remove_single_child_left() {
-            let mut bst = BinarySearchTree::from_iter([2, 4, 3]);
-            bst.remove(&4);
-
-            assert_eq!(bst.len(), 2);
-            let root = bst.get(&2);
-            assert!(root.is_some());
-            let root = root.unwrap();
-            assert!(root.p.is_none());
-
-            assert!(root.left.is_none());
-            let right = root.right;
-            assert!(right.is_some());
-            let right = right.unwrap();
-            assert_eq!(unsafe { right.as_ref() }.t, 3);
-            assert_eq!(unsafe { right.as_ref().p.unwrap().as_ref() }.t, 2);
-        }
-
-        #[test]
-        fn remove_single_child_right() {
-            let mut bst = BinarySearchTree::from_iter([2, 4, 5]);
-            bst.remove(&4);
-
-            assert_eq!(bst.len(), 2);
-            let root = bst.get(&2);
-            assert!(root.is_some());
-            let root = root.unwrap();
-            assert!(root.p.is_none());
-
-            assert!(root.left.is_none());
-            let right = root.right;
-            assert!(right.is_some());
-            let right = right.unwrap();
-            assert_eq!(unsafe { right.as_ref() }.t, 5);
-            assert_eq!(unsafe { right.as_ref().p.unwrap().as_ref() }.t, 2);
-        }
-
-        #[test]
-        fn remove_both_childs_immediate_successor() {
-            let mut bst = BinarySearchTree::new();
-            bst.insert(2);
-            bst.insert(4);
-            bst.insert(5); // successor
-            bst.insert(3);
-            bst.remove(&4);
-
-            assert_eq!(bst.len(), 3);
-            let root = bst.get(&2);
-            assert!(root.is_some());
-            let root = root.unwrap();
-            assert!(root.p.is_none());
-
-            assert!(root.left.is_none());
-            let right = root.right;
-            assert!(right.is_some());
-            let right = right.unwrap();
-            assert_eq!(unsafe { right.as_ref() }.t, 5);
-            assert_eq!(unsafe { right.as_ref().p.unwrap().as_ref() }.t, 2);
-
-            let right_right = unsafe { right.as_ref() }.right;
-            assert!(right_right.is_none());
-
-            let right_left = unsafe { right.as_ref() }.left;
-            assert!(right_left.is_some());
-            let right_left = right_left.unwrap();
-            assert_eq!(unsafe { right_left.as_ref() }.t, 3);
-            assert_eq!(unsafe { right_left.as_ref().p.unwrap().as_ref() }.t, 5);
-        }
-
-        #[test]
-        fn remove_both_childs_not_immediate() {
-            let mut bst = BinarySearchTree::new();
-            bst.insert(2);
-            bst.insert(4);
-            bst.insert(6);
-            bst.insert(5); // successor
-            bst.insert(3);
-            bst.remove(&4);
-
-            assert_eq!(bst.len(), 4);
-            let root = bst.get(&2);
-            assert!(root.is_some());
-            let root = root.unwrap();
-            assert!(root.p.is_none());
-
-            assert!(root.left.is_none());
-            let right = root.right;
-            assert!(right.is_some());
-            let right = right.unwrap();
-            assert_eq!(unsafe { right.as_ref() }.t, 5);
-
-            let right_right = unsafe { right.as_ref() }.right;
-            assert!(right_right.is_some());
-            let right_right = right_right.unwrap();
-            assert_eq!(unsafe { right_right.as_ref() }.t, 6);
-            assert_eq!(unsafe { right_right.as_ref().p.unwrap().as_ref() }.t, 5);
-
-            let right_left = unsafe { right.as_ref() }.left;
-            assert!(right_left.is_some());
-            let right_left = right_left.unwrap();
-            assert_eq!(unsafe { right_left.as_ref() }.t, 3);
-            assert_eq!(unsafe { right_left.as_ref().p.unwrap().as_ref() }.t, 5);
+            // then
+            #[rustfmt::skip]
+            assert_tree_equal(
+                &rbt,
+                &[
+                    &[Some((7, Black))],
+                    &[Some((2, Red)), Some((11, Red))],
+                    &[Some((1, Black)), Some((5, Black)), Some((8, Black)), Some((14, Black))],
+                    &[None, None, Some((4, Red)), None, None, None, None, Some((15, Red))],
+                ],
+            );
+            assert_eq!(rbt.root.color(), Black);
         }
 
         #[test]
         fn clear() {
-            // This test is mostly interesting to see that we don't leak.
-            let mut bst = BinarySearchTree::from_iter([2, 4]);
-            bst.clear();
-            assert!(bst.is_empty());
-        }
-
-        #[test]
-        fn clone() {
-            // This test is mostly interesting to see that we don't leak.
-            let bst = BinarySearchTree::from_iter([1, 2, 3, 4, 5]);
-            let clone = bst.clone();
-            drop(bst);
-            drop(clone);
+            // This test is mostly interesting to see that we don't leak with miri.
+            let mut rbt = RedBlackTree::from_iter([2, 4]);
+            rbt.clear();
+            assert!(rbt.is_empty());
         }
     }
 
     mod node {
         use super::super::*;
+
         #[test]
         fn successor_has_right() {
-            let bst = BinarySearchTree::from_iter([2, 4, 3]);
-            let four = bst.get(&2).unwrap();
+            let rbt = RedBlackTree::from_iter([2, 4, 3]);
+            let four = rbt.get_node(&2).unwrap();
             assert_eq!(four.successor().map(|s| s.t), Some(3));
         }
 
         #[test]
         fn successor_largest() {
-            let bst = BinarySearchTree::from_iter([4, 3, 5]);
-            let four = bst.get(&5).unwrap();
+            let rbt = RedBlackTree::from_iter([4, 3, 5]);
+            let four = rbt.get_node(&5).unwrap();
             assert_eq!(four.successor().map(|s| s.t), None);
         }
 
         #[test]
         fn successor_left_subtree_immediate() {
-            let bst = BinarySearchTree::from_iter([5, 3]);
-            let four = bst.get(&3).unwrap();
+            let rbt = RedBlackTree::from_iter([5, 3]);
+            let four = rbt.get_node(&3).unwrap();
             assert_eq!(four.successor().map(|s| s.t), Some(5));
         }
 
         #[test]
         fn successor_left_subtree_ancestor() {
-            let bst = BinarySearchTree::from_iter([5, 3, 4]);
-            let four = bst.get(&4).unwrap();
+            let rbt = RedBlackTree::from_iter([5, 3, 4]);
+            let four = rbt.get_node(&4).unwrap();
             assert_eq!(four.successor().map(|s| s.t), Some(5));
         }
 
         #[test]
         fn predecessor_has_left() {
-            let bst = BinarySearchTree::from_iter([4, 3, 2]);
-            let four = bst.get(&3).unwrap();
+            let rbt = RedBlackTree::from_iter([4, 3, 2]);
+            let four = rbt.get_node(&3).unwrap();
             assert_eq!(four.predecessor().map(|s| s.t), Some(2));
         }
 
         #[test]
         fn predecessor_smallest() {
-            let bst = BinarySearchTree::from_iter([4, 3, 2]);
-            let four = bst.get(&2).unwrap();
+            let rbt = RedBlackTree::from_iter([4, 3, 2]);
+            let four = rbt.get_node(&2).unwrap();
             assert_eq!(four.predecessor().map(|s| s.t), None);
         }
 
         #[test]
         fn predecessor_right_subtree_immediate() {
-            let bst = BinarySearchTree::from_iter([4, 5]);
-            let four = bst.get(&5).unwrap();
+            let rbt = RedBlackTree::from_iter([4, 5]);
+            let four = rbt.get_node(&5).unwrap();
             assert_eq!(four.predecessor().map(|s| s.t), Some(4));
         }
 
         #[test]
         fn predecessor_right_subtree_ancestor() {
-            let bst = BinarySearchTree::from_iter([1, 3, 2]);
-            let four = bst.get(&2).unwrap();
+            let rbt = RedBlackTree::from_iter([1, 3, 2]);
+            let four = rbt.get_node(&2).unwrap();
             assert_eq!(four.predecessor().map(|s| s.t), Some(1));
+        }
+    }
+
+    mod quickcheck {
+        use super::super::*;
+        use quickcheck::QuickCheck;
+        use rand::seq::SliceRandom;
+
+        fn rbt_property(rbt: &RedBlackTree<i64>) -> bool {
+            fn dfs(node: NodeKind<i64>, le: i64, ge: i64) -> bool {
+                if let NodeKind::Node(node) = node {
+                    if node.t > le || node.t < ge {
+                        return false;
+                    }
+                    dfs(node.left.clone(), node.t, ge) && dfs(node.right.clone(), le, node.t)
+                } else {
+                    true
+                }
+            }
+            dfs(rbt.root.clone(), i64::MAX, i64::MIN)
+        }
+
+        fn rb_property_root_is_black(rbt: &RedBlackTree<i64>) -> bool {
+            rbt.root.color() == Black
+        }
+
+        fn rb_property_red_parent_has_black_children(rbt: &RedBlackTree<i64>) -> bool {
+            fn dfs(node: NodeKind<i64>) -> bool {
+                match node {
+                    Sentinel => true,
+                    NodeKind::Node(node) => {
+                        if node.color == Red
+                            && !(node.left.color() == Black && node.right.color() == Black)
+                        {
+                            return false;
+                        }
+                        dfs(node.left.clone()) && dfs(node.right.clone())
+                    }
+                }
+            }
+            dfs(rbt.root.clone())
+        }
+
+        fn rb_property_black_height_of_simple_paths(rbt: &RedBlackTree<i64>) -> bool {
+            fn black_height(node: NodeKind<i64>) -> (usize, bool) {
+                match node {
+                    Sentinel => (1, true),
+                    NodeKind::Node(node) => {
+                        let (left, lok) = black_height(node.left.clone());
+                        let (_, rok) = black_height(node.right.clone());
+                        if node.color == Black {
+                            (left + 1, lok && rok)
+                        } else {
+                            (left, lok && rok)
+                        }
+                    }
+                }
+            }
+            black_height(rbt.root.clone()).1
+        }
+
+        fn rb_lg_height(rbt: &RedBlackTree<i64>) -> bool {
+            fn max_edge_count(node: NodeKind<i64>) -> u32 {
+                match node {
+                    Sentinel => 1,
+                    NodeKind::Node(node) => {
+                        max_edge_count(node.left.clone()).max(max_edge_count(node.right.clone()))
+                            + 1
+                    }
+                }
+            }
+            let height = max_edge_count(rbt.root.clone()) - 1;
+            let maximum_expected = 2 * (rbt.len + 1).ilog2();
+            height <= maximum_expected
+        }
+
+        fn all_rb_properties(rbt: &RedBlackTree<i64>) -> bool {
+            rbt_property(rbt)
+                && rb_property_root_is_black(rbt)
+                && rb_property_red_parent_has_black_children(rbt)
+                && rb_property_black_height_of_simple_paths(rbt)
+                && rb_lg_height(rbt)
+        }
+
+        fn min(values: Vec<i64>) -> bool {
+            let rbt = RedBlackTree::from_iter(values);
+            let rbt_min = rbt.min_node().map(|n| n.t);
+            let min_iter = rbt.iter_node().map(|n| n.t).min();
+            rbt_min == min_iter
+        }
+
+        fn max(values: Vec<i64>) -> bool {
+            let rbt = RedBlackTree::from_iter(values);
+            let rbt_max = rbt.max_node().map(|n| n.t);
+            let max_iter = rbt.iter_node().map(|n| n.t).max();
+            rbt_max == max_iter
+        }
+
+        fn clone_works(values: Vec<i64>) -> bool {
+            let rbt = RedBlackTree::from_iter(values);
+            let clone = rbt.clone();
+            fn dfs(lhs: NodeKind<i64>, rhs: NodeKind<i64>) -> bool {
+                match (lhs, rhs) {
+                    (Sentinel, Sentinel) => true,
+                    (Sentinel, NodeKind::Node(_)) => false,
+                    (NodeKind::Node(_), Sentinel) => false,
+                    (NodeKind::Node(lhs), NodeKind::Node(rhs)) => {
+                        if !lhs.t == rhs.t {
+                            return false;
+                        }
+                        // Pointers should never be equal.
+                        if lhs == rhs {
+                            return false;
+                        }
+                        dfs(lhs.left.clone(), rhs.left.clone())
+                            && dfs(lhs.right.clone(), rhs.right.clone())
+                    }
+                }
+            }
+            dfs(rbt.root.clone(), clone.root.clone())
+        }
+
+        fn insert_upholds_properties(values: Vec<i64>) -> bool {
+            let rbt = RedBlackTree::from_iter(values.clone());
+            all_rb_properties(&rbt)
+                && rbt.len == values.len()
+                && values.into_iter().all(|v| rbt.contains(&v))
+        }
+
+        fn remove_upholds_properties(mut values: Vec<i64>) -> bool {
+            let mut rbt = RedBlackTree::from_iter(values.clone());
+            values.shuffle(&mut rand::rng());
+
+            for v in values.iter() {
+                if !rbt.remove(&v).is_some_and(|x| x == *v) {
+                    return false;
+                }
+                if !all_rb_properties(&rbt) {
+                    return false;
+                }
+            }
+
+            true
+        }
+
+        fn insert_remove_interleaved_upholds_properties(mut values: Vec<i64>) -> bool {
+            let mut rbt = RedBlackTree::from_iter(values.clone());
+            values.shuffle(&mut rand::rng());
+
+            for v in values.iter() {
+                if !rbt.remove(&v).is_some_and(|x| x == *v) {
+                    return false;
+                }
+                if !all_rb_properties(&rbt) {
+                    return false;
+                }
+
+                rbt.insert(rand::random());
+                if !all_rb_properties(&rbt) {
+                    return false;
+                }
+            }
+
+            true
+        }
+
+        #[test]
+        fn quickcheck() {
+            let mut qc = QuickCheck::new().tests(cfg_select!(miri => 10, _ => 1000));
+            // RedBlackTree
+            qc.quickcheck(min as fn(Vec<i64>) -> bool);
+            qc.quickcheck(max as fn(Vec<i64>) -> bool);
+            qc.quickcheck(clone_works as fn(Vec<i64>) -> bool);
+            qc.quickcheck(insert_upholds_properties as fn(Vec<i64>) -> bool);
+            qc.quickcheck(remove_upholds_properties as fn(Vec<i64>) -> bool);
+            qc.quickcheck(insert_remove_interleaved_upholds_properties as fn(Vec<i64>) -> bool);
         }
     }
 }
