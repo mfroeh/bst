@@ -820,13 +820,11 @@ impl<T: Debug> Debug for NodePtr<T> {
 }
 
 impl<T> NodePtr<T> {
-    // Returns a reference with arbitrary lifetime for the NodePtr.
-    // The caller must ensure that the lifetime is tied to the tree.
+    /// Returns the NodePtr as a reference with arbitrary lifetime.
+    /// Invariant: The caller must ensure that the lifetime is tied to a shared reference to the tree.
     unsafe fn as_ref<'a>(&self) -> &'a Node<T> {
-        // SAFETY: The only ways to deallocate nodes by tree are:
-        // remove, clear and drop all of which require &mut BinarySearchTree and are thus not callable, whilst shared references exist.
-        // Note that whilst the given out reference can be mutated, the only changes that can be made to it are unobserveable due to privacy.
-        // The things that may change are parent, left, right, color. The contained t, which is the only exposed field, is immutable.
+        // SAFETY: If the caller upholds the invariant, the reference cannot be stale and we cannot violate aliasing rules, since deallocating a node requires &mut RedBlackTree.
+        // The reference is guaranteed to be aligned and non-null, since it the backing Node<T> was allocated using Box::new.
         unsafe { self.0.as_ref() }
     }
 }
