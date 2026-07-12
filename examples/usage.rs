@@ -1,4 +1,4 @@
-use bst::{Node, RedBlackTree};
+use rbt::{Node, RedBlackTree};
 
 fn main() {
     let mut rbt: RedBlackTree<i64> = (0..100).map(|x| x * x).collect();

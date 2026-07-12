@@ -14,6 +14,8 @@
 //!
 //! #### Binary Search Tree Operations
 //! ```
+//! use rbt::RedBlackTree;
+//!
 //! let mut rbt: RedBlackTree<i64> = (0..100).map(|x| x * x).collect();
 //!
 //! rbt.insert(-12);
@@ -33,6 +35,8 @@
 //! #### Iteration
 //! Iterate nodes of the tree in-order (sorted), as `&T`, `&Node<T>` or `T`.
 //! ```
+//! use rbt::{RedBlackTree, Node};
+//!
 //! let rbt = RedBlackTree::from_iter([5, 2, 8, 9, 1]);
 //!
 //! let first_val: Option<&i64> = rbt.iter().next();
@@ -46,6 +50,8 @@
 //! #### Subtrees
 //! Work with subtrees using the node API.
 //! ```
+//! use rbt::{RedBlackTree, Node};
+//!
 //! let mut rbt: RedBlackTree<i64> = (0..100).map(|x| x * x).collect();
 //!
 //! let subtree: &Node<i64> = rbt.get_node(&144).unwrap();
@@ -63,6 +69,8 @@
 //! Due to the Red-black tree being approximately balanced, this runs in `O(n log n)`.
 //! Though it is still not very efficient, since it requires `n` separate allocations (one per node) and it is also not in-place.
 //! ```
+//! use rbt::RedBlackTree;
+//!
 //! fn treesort<T: Ord>(unsorted: impl IntoIterator<Item = T>) -> Vec<T> {
 //!     RedBlackTree::from_iter(unsorted).into_iter().collect()
 //! }
@@ -670,11 +678,11 @@ impl<A: Ord> Extend<A> for RedBlackTree<A> {
 
 impl<A: Ord> FromIterator<A> for RedBlackTree<A> {
     fn from_iter<T: IntoIterator<Item = A>>(iter: T) -> Self {
-        let mut bst = RedBlackTree::new();
+        let mut rbt = RedBlackTree::new();
         for t in iter {
-            bst.insert(t);
+            rbt.insert(t);
         }
-        bst
+        rbt
     }
 }
 
@@ -974,7 +982,7 @@ impl<T> PartialEq for NodeKind<T> {
 #[cfg(test)]
 mod tests {
 
-    mod bst {
+    mod rbt {
         use super::super::*;
         use std::collections::VecDeque;
 
@@ -1006,10 +1014,10 @@ mod tests {
 
         #[test]
         fn insert_with_all_fixup_cases() {
-            let mut bst = RedBlackTree::from_iter([11, 2, 14, 1, 7, 15, 5, 8]);
+            let mut rbt = RedBlackTree::from_iter([11, 2, 14, 1, 7, 15, 5, 8]);
             #[rustfmt::skip]
             assert_tree_equal(
-                &bst,
+                &rbt,
                 &[
                     &[Some((11, Black))],
                     &[Some((2, Red)), Some((14, Black))],
@@ -1019,12 +1027,12 @@ mod tests {
             );
 
             // when
-            bst.insert(4);
+            rbt.insert(4);
 
             // then
             #[rustfmt::skip]
             assert_tree_equal(
-                &bst,
+                &rbt,
                 &[
                     &[Some((7, Black))],
                     &[Some((2, Red)), Some((11, Red))],
@@ -1032,15 +1040,15 @@ mod tests {
                     &[None, None, Some((4, Red)), None, None, None, None, Some((15, Red))],
                 ],
             );
-            assert_eq!(bst.root.color(), Black);
+            assert_eq!(rbt.root.color(), Black);
         }
 
         #[test]
         fn clear() {
             // This test is mostly interesting to see that we don't leak with miri.
-            let mut bst = RedBlackTree::from_iter([2, 4]);
-            bst.clear();
-            assert!(bst.is_empty());
+            let mut rbt = RedBlackTree::from_iter([2, 4]);
+            rbt.clear();
+            assert!(rbt.is_empty());
         }
     }
 
@@ -1049,57 +1057,57 @@ mod tests {
 
         #[test]
         fn successor_has_right() {
-            let bst = RedBlackTree::from_iter([2, 4, 3]);
-            let four = bst.get_node(&2).unwrap();
+            let rbt = RedBlackTree::from_iter([2, 4, 3]);
+            let four = rbt.get_node(&2).unwrap();
             assert_eq!(four.successor().map(|s| s.t), Some(3));
         }
 
         #[test]
         fn successor_largest() {
-            let bst = RedBlackTree::from_iter([4, 3, 5]);
-            let four = bst.get_node(&5).unwrap();
+            let rbt = RedBlackTree::from_iter([4, 3, 5]);
+            let four = rbt.get_node(&5).unwrap();
             assert_eq!(four.successor().map(|s| s.t), None);
         }
 
         #[test]
         fn successor_left_subtree_immediate() {
-            let bst = RedBlackTree::from_iter([5, 3]);
-            let four = bst.get_node(&3).unwrap();
+            let rbt = RedBlackTree::from_iter([5, 3]);
+            let four = rbt.get_node(&3).unwrap();
             assert_eq!(four.successor().map(|s| s.t), Some(5));
         }
 
         #[test]
         fn successor_left_subtree_ancestor() {
-            let bst = RedBlackTree::from_iter([5, 3, 4]);
-            let four = bst.get_node(&4).unwrap();
+            let rbt = RedBlackTree::from_iter([5, 3, 4]);
+            let four = rbt.get_node(&4).unwrap();
             assert_eq!(four.successor().map(|s| s.t), Some(5));
         }
 
         #[test]
         fn predecessor_has_left() {
-            let bst = RedBlackTree::from_iter([4, 3, 2]);
-            let four = bst.get_node(&3).unwrap();
+            let rbt = RedBlackTree::from_iter([4, 3, 2]);
+            let four = rbt.get_node(&3).unwrap();
             assert_eq!(four.predecessor().map(|s| s.t), Some(2));
         }
 
         #[test]
         fn predecessor_smallest() {
-            let bst = RedBlackTree::from_iter([4, 3, 2]);
-            let four = bst.get_node(&2).unwrap();
+            let rbt = RedBlackTree::from_iter([4, 3, 2]);
+            let four = rbt.get_node(&2).unwrap();
             assert_eq!(four.predecessor().map(|s| s.t), None);
         }
 
         #[test]
         fn predecessor_right_subtree_immediate() {
-            let bst = RedBlackTree::from_iter([4, 5]);
-            let four = bst.get_node(&5).unwrap();
+            let rbt = RedBlackTree::from_iter([4, 5]);
+            let four = rbt.get_node(&5).unwrap();
             assert_eq!(four.predecessor().map(|s| s.t), Some(4));
         }
 
         #[test]
         fn predecessor_right_subtree_ancestor() {
-            let bst = RedBlackTree::from_iter([1, 3, 2]);
-            let four = bst.get_node(&2).unwrap();
+            let rbt = RedBlackTree::from_iter([1, 3, 2]);
+            let four = rbt.get_node(&2).unwrap();
             assert_eq!(four.predecessor().map(|s| s.t), Some(1));
         }
     }
@@ -1109,7 +1117,7 @@ mod tests {
         use quickcheck::QuickCheck;
         use rand::seq::SliceRandom;
 
-        fn bst_property(bst: &RedBlackTree<i64>) -> bool {
+        fn rbt_property(rbt: &RedBlackTree<i64>) -> bool {
             fn dfs(node: NodeKind<i64>, le: i64, ge: i64) -> bool {
                 if let NodeKind::Node(node) = node {
                     if node.t > le || node.t < ge {
@@ -1120,14 +1128,14 @@ mod tests {
                     true
                 }
             }
-            dfs(bst.root.clone(), i64::MAX, i64::MIN)
+            dfs(rbt.root.clone(), i64::MAX, i64::MIN)
         }
 
-        fn rb_property_root_is_black(bst: &RedBlackTree<i64>) -> bool {
-            bst.root.color() == Black
+        fn rb_property_root_is_black(rbt: &RedBlackTree<i64>) -> bool {
+            rbt.root.color() == Black
         }
 
-        fn rb_property_red_parent_has_black_children(bst: &RedBlackTree<i64>) -> bool {
+        fn rb_property_red_parent_has_black_children(rbt: &RedBlackTree<i64>) -> bool {
             fn dfs(node: NodeKind<i64>) -> bool {
                 match node {
                     Sentinel => true,
@@ -1141,10 +1149,10 @@ mod tests {
                     }
                 }
             }
-            dfs(bst.root.clone())
+            dfs(rbt.root.clone())
         }
 
-        fn rb_property_black_height_of_simple_paths(bst: &RedBlackTree<i64>) -> bool {
+        fn rb_property_black_height_of_simple_paths(rbt: &RedBlackTree<i64>) -> bool {
             fn black_height(node: NodeKind<i64>) -> (usize, bool) {
                 match node {
                     Sentinel => (1, true),
@@ -1159,10 +1167,10 @@ mod tests {
                     }
                 }
             }
-            black_height(bst.root.clone()).1
+            black_height(rbt.root.clone()).1
         }
 
-        fn rb_lg_height(bst: &RedBlackTree<i64>) -> bool {
+        fn rb_lg_height(rbt: &RedBlackTree<i64>) -> bool {
             fn max_edge_count(node: NodeKind<i64>) -> u32 {
                 match node {
                     Sentinel => 1,
@@ -1172,36 +1180,36 @@ mod tests {
                     }
                 }
             }
-            let height = max_edge_count(bst.root.clone()) - 1;
-            let maximum_expected = 2 * (bst.len + 1).ilog2();
+            let height = max_edge_count(rbt.root.clone()) - 1;
+            let maximum_expected = 2 * (rbt.len + 1).ilog2();
             height <= maximum_expected
         }
 
-        fn all_rb_properties(bst: &RedBlackTree<i64>) -> bool {
-            bst_property(bst)
-                && rb_property_root_is_black(bst)
-                && rb_property_red_parent_has_black_children(bst)
-                && rb_property_black_height_of_simple_paths(bst)
-                && rb_lg_height(bst)
+        fn all_rb_properties(rbt: &RedBlackTree<i64>) -> bool {
+            rbt_property(rbt)
+                && rb_property_root_is_black(rbt)
+                && rb_property_red_parent_has_black_children(rbt)
+                && rb_property_black_height_of_simple_paths(rbt)
+                && rb_lg_height(rbt)
         }
 
         fn min(values: Vec<i64>) -> bool {
-            let bst = RedBlackTree::from_iter(values);
-            let bst_min = bst.min_node().map(|n| n.t);
-            let min_iter = bst.iter_node().map(|n| n.t).min();
-            bst_min == min_iter
+            let rbt = RedBlackTree::from_iter(values);
+            let rbt_min = rbt.min_node().map(|n| n.t);
+            let min_iter = rbt.iter_node().map(|n| n.t).min();
+            rbt_min == min_iter
         }
 
         fn max(values: Vec<i64>) -> bool {
-            let bst = RedBlackTree::from_iter(values);
-            let bst_max = bst.max_node().map(|n| n.t);
-            let max_iter = bst.iter_node().map(|n| n.t).max();
-            bst_max == max_iter
+            let rbt = RedBlackTree::from_iter(values);
+            let rbt_max = rbt.max_node().map(|n| n.t);
+            let max_iter = rbt.iter_node().map(|n| n.t).max();
+            rbt_max == max_iter
         }
 
         fn clone_works(values: Vec<i64>) -> bool {
-            let bst = RedBlackTree::from_iter(values);
-            let clone = bst.clone();
+            let rbt = RedBlackTree::from_iter(values);
+            let clone = rbt.clone();
             fn dfs(lhs: NodeKind<i64>, rhs: NodeKind<i64>) -> bool {
                 match (lhs, rhs) {
                     (Sentinel, Sentinel) => true,
@@ -1220,25 +1228,25 @@ mod tests {
                     }
                 }
             }
-            dfs(bst.root.clone(), clone.root.clone())
+            dfs(rbt.root.clone(), clone.root.clone())
         }
 
         fn insert_upholds_properties(values: Vec<i64>) -> bool {
-            let bst = RedBlackTree::from_iter(values.clone());
-            all_rb_properties(&bst)
-                && bst.len == values.len()
-                && values.into_iter().all(|v| bst.contains(&v))
+            let rbt = RedBlackTree::from_iter(values.clone());
+            all_rb_properties(&rbt)
+                && rbt.len == values.len()
+                && values.into_iter().all(|v| rbt.contains(&v))
         }
 
         fn remove_upholds_properties(mut values: Vec<i64>) -> bool {
-            let mut bst = RedBlackTree::from_iter(values.clone());
+            let mut rbt = RedBlackTree::from_iter(values.clone());
             values.shuffle(&mut rand::rng());
 
             for v in values.iter() {
-                if !bst.remove(&v).is_some_and(|x| x == *v) {
+                if !rbt.remove(&v).is_some_and(|x| x == *v) {
                     return false;
                 }
-                if !all_rb_properties(&bst) {
+                if !all_rb_properties(&rbt) {
                     return false;
                 }
             }
@@ -1247,19 +1255,19 @@ mod tests {
         }
 
         fn insert_remove_interleaved_upholds_properties(mut values: Vec<i64>) -> bool {
-            let mut bst = RedBlackTree::from_iter(values.clone());
+            let mut rbt = RedBlackTree::from_iter(values.clone());
             values.shuffle(&mut rand::rng());
 
             for v in values.iter() {
-                if !bst.remove(&v).is_some_and(|x| x == *v) {
+                if !rbt.remove(&v).is_some_and(|x| x == *v) {
                     return false;
                 }
-                if !all_rb_properties(&bst) {
+                if !all_rb_properties(&rbt) {
                     return false;
                 }
 
-                bst.insert(rand::random());
-                if !all_rb_properties(&bst) {
+                rbt.insert(rand::random());
+                if !all_rb_properties(&rbt) {
                     return false;
                 }
             }
