@@ -1,7 +1,14 @@
 [package]
-name = "rbt"
+name = "rbt-rs"
 version = "0.1.0"
 edition = "2024"
+license-file = "LICENSE"
+description = "A red-black-tree collection type"
+homepage = "https://github.com/mfroeh/rbt"
+repository = "https://github.com/mfroeh/rbt"
+readme = "README.md"
+keywords = ["red-black tree", "rbt", "binary search tree", "bst", "collection"]
+categories = ["data-structures", "algorithms"]
 
 [dev-dependencies]
 quickcheck = "1.1.0"

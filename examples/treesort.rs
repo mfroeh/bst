@@ -1,5 +1,5 @@
 #![feature(random)]
-use rbt::RedBlackTree;
+use rbt_rs::RedBlackTree;
 use std::random::random;
 
 fn treesort<T: Ord>(unsorted: impl IntoIterator<Item = T>) -> Vec<T> {

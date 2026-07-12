@@ -14,7 +14,7 @@
 //!
 //! #### Binary Search Tree Operations
 //! ```
-//! use rbt::RedBlackTree;
+//! use rbt_rs::RedBlackTree;
 //!
 //! let mut rbt: RedBlackTree<i64> = (0..100).map(|x| x * x).collect();
 //!
@@ -35,7 +35,7 @@
 //! #### Iteration
 //! Iterate nodes of the tree in-order (sorted), as `&T`, `&Node<T>` or `T`.
 //! ```
-//! use rbt::{RedBlackTree, Node};
+//! use rbt_rs::{RedBlackTree, Node};
 //!
 //! let rbt = RedBlackTree::from_iter([5, 2, 8, 9, 1]);
 //!
@@ -50,7 +50,7 @@
 //! #### Subtrees
 //! Work with subtrees using the node API.
 //! ```
-//! use rbt::{RedBlackTree, Node};
+//! use rbt_rs::{RedBlackTree, Node};
 //!
 //! let mut rbt: RedBlackTree<i64> = (0..100).map(|x| x * x).collect();
 //!
@@ -69,7 +69,7 @@
 //! Due to the Red-black tree being approximately balanced, this runs in `O(n log n)`.
 //! Though it is still not very efficient, since it requires `n` separate allocations (one per node) and it is also not in-place.
 //! ```
-//! use rbt::RedBlackTree;
+//! use rbt_rs::RedBlackTree;
 //!
 //! fn treesort<T: Ord>(unsorted: impl IntoIterator<Item = T>) -> Vec<T> {
 //!     RedBlackTree::from_iter(unsorted).into_iter().collect()
