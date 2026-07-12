@@ -7,7 +7,7 @@ description = "A red-black-tree collection type"
 homepage = "https://github.com/mfroeh/rbt"
 repository = "https://github.com/mfroeh/rbt"
 readme = "README.md"
-keywords = ["red-black tree", "rbt", "binary search tree", "bst", "collection"]
+keywords = ["red-black-tree", "rbt", "binary-search-tree", "bst", "collection"]
 categories = ["data-structures", "algorithms"]
 
 [dev-dependencies]
