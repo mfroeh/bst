@@ -81,7 +81,7 @@
 
 use std::{
     borrow::Borrow,
-    fmt::Debug,
+    fmt::{Debug, Display},
     marker::PhantomData,
     ops::{Deref, DerefMut},
     ptr::NonNull,
@@ -656,12 +656,35 @@ impl<T: Clone> Clone for RedBlackTree<T> {
     }
 }
 
+impl<T: PartialEq> PartialEq for RedBlackTree<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl<T: Eq> Eq for RedBlackTree<T> {}
+
+impl<T: Display> Display for RedBlackTree<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "RedBlackTree({})",
+            self.root
+                .clone()
+                .map_or_default(|ro| format!("{}", unsafe { ro.as_ref() }))
+        )
+    }
+}
+
 impl<T: Debug> Debug for RedBlackTree<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RedBlackTree")
             .field(
                 "root",
-                &self.root.clone().node().map(|ro| unsafe { ro.as_ref() }),
+                &self
+                    .root
+                    .clone()
+                    .map_or_default(|ro| format!("{:?}", unsafe { ro.as_ref() })),
             )
             .field("len", &self.len)
             .finish()
@@ -848,6 +871,19 @@ impl<T: Ord> Ord for Node<T> {
 impl<T: Ord> PartialOrd for Node<T> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+impl<T: Display> Display for Node<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let NodeKind::Node(ref left) = self.left {
+            write!(f, "({})", unsafe { left.as_ref() })?;
+        }
+        write!(f, " {} ", self.t)?;
+        if let NodeKind::Node(ref right) = self.right {
+            write!(f, "({})", unsafe { right.as_ref() })?;
+        }
+        Ok(())
     }
 }
 
