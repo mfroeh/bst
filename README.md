@@ -2,7 +2,7 @@
 ![Rust](https://github.com/mfroeh/rbt/actions/workflows/rust.yml/badge.svg)
 
 A [red-black tree](https://en.wikipedia.org/wiki/Red–black_tree) implementation as a Rust collection type. A red-black tree, is a binary search tree that is approximately balanced.
-As such, all all binary search tree operations, such as  insert, remove, contains, min, max, predecessor, successor have a worst case time complexity of `O(log n)`.
+As such, all binary search tree operations, such as  insert, remove, contains, min, max, predecessor, successor have a worst case time complexity of `O(log n)`.
 
 The red-black tree is implemented according to the [Cormen et. al.](https://en.wikipedia.org/wiki/Red%E2%80%93black_tree#CITEREFCormenLeisersonRivestStein2001) and mostly serves self-educational purpose. Whilst it is a fully functional implementation of a red-black tree, you should probably use either [std::collections::BTreeSet](https://doc.rust-lang.org/std/collections/struct.BTreeSet.html) or 
 [std::collections::BTreeMap](https://doc.rust-lang.org/std/collections/struct.BTreeMap.html), unless you specifically rely on duplicate values being allowed to exist in the tree.

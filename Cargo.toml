@@ -1,8 +1,8 @@
 [package]
 name = "rbt-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-license-file = "LICENSE"
+license = "MIT"
 description = "A red-black-tree collection type"
 homepage = "https://github.com/mfroeh/rbt"
 repository = "https://github.com/mfroeh/rbt"

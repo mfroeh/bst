@@ -98,8 +98,15 @@ pub use iter::{IntoIter, Iter, IterNode};
 
 /// A [Red-black tree](https://en.wikipedia.org/wiki/Red–black_tree) which is an approximately balanced binary search tree.
 ///
-/// All operations (`insert`, `remove`, `contains`, `min`, `max`, `predecessor`, `successor`)
-/// are bound by the height of the tree, which is `O(log n)`.
+/// All [`RedBlackTree`] tree binary search tree operations: [`insert`], [`remove`], [`contains`], [`min`], [`max`], [`predecessor`], [`successor`] have a worst case time complexity of `O(log n)`.
+///
+/// [`insert`]: RedBlackTree::insert
+/// [`remove`]: RedBlackTree::remove
+/// [`contains`]: RedBlackTree::contains
+/// [`min`]: RedBlackTree::min
+/// [`max`]: RedBlackTree::max
+/// [`predecessor`]: RedBlackTree::predecessor
+/// [`successor`]: RedBlackTree::successor
 pub struct RedBlackTree<T> {
     root: NodeKind<T>,
     len: usize,
@@ -162,7 +169,7 @@ impl<T> RedBlackTree<T> {
         assert_eq!(self.root.color(), Black);
     }
 
-    /// Removes the first in-order node with the given value from the tree, returning the removed value, if there was one to remove.
+    /// Removes the first pre-order node with the given value from the tree, returning the removed value, if there was one to remove.
     ///
     /// This operation is `O(log n)`.
     pub fn remove<Q>(&mut self, q: &Q) -> Option<T>
@@ -170,91 +177,11 @@ impl<T> RedBlackTree<T> {
         T: Borrow<Q>,
         Q: Ord + Eq + ?Sized,
     {
-        let z = {
-            let mut x = self.root.clone();
-            while let NodeKind::Node(ref node) = x {
-                match q.cmp(node.t.borrow()) {
-                    std::cmp::Ordering::Less => x = node.left.clone(),
-                    std::cmp::Ordering::Equal => break,
-                    std::cmp::Ordering::Greater => x = node.right.clone(),
-                }
-            }
-            if let NodeKind::Node(node) = x {
-                node
-            } else {
-                return None;
-            }
-        };
-
-        fn transplant<T>(
-            tree: &mut RedBlackTree<T>,
-            node: NodePtr<T>,
-            mut with: NodeKind<T>,
-        ) -> (NodeKind<T>, NodeKind<T>) {
-            match node.parent() {
-                Sentinel => tree.root = with.clone(),
-                NodeKind::Node(mut parent) => {
-                    if parent.left.clone().map_or_default(|l| l == node) {
-                        parent.left = with.clone();
-                    } else {
-                        parent.right = with.clone();
-                    }
-                }
-            };
-            if let NodeKind::Node(ref mut with) = with {
-                with.p = node.parent();
-            }
-            (with, node.parent())
-        }
-
-        let mut y_original_color = z.color;
-
-        // If z had less than two children, replacement is the node we moved in place of z.
-        // Otherwise, replacement is the original right node of the successor of z, before we moved zs successor in place of z.
-        // It might be the sentinel, but we still need its parent for remove_fixup, so we carry it.
-        let (replacement, replacement_parent) = if z.left.is_sentinel() {
-            transplant(self, z.clone(), z.right.clone())
-        } else if z.right.is_sentinel() {
-            transplant(self, z.clone(), z.left.clone())
-        } else {
-            let mut left = z.left.clone().unwrap();
-            let mut right = z.right.clone().unwrap();
-
-            let mut successor = {
-                let mut succ = right.clone();
-                while let NodeKind::Node(left) = succ.left.clone() {
-                    succ = left;
-                }
-                succ
-            };
-            y_original_color = successor.color;
-
-            let successor_right = successor.right.clone();
-            let (replacement, replacement_parent) = if successor != right {
-                let (successor_right, successor_right_parent) =
-                    transplant(self, successor.clone(), successor_right);
-                successor.right = NodeKind::Node(right.clone());
-                right.p = NodeKind::Node(successor.clone());
-                (successor_right, successor_right_parent)
-            } else {
-                (successor_right, NodeKind::Node(successor.clone()))
-            };
-
-            transplant(self, z.clone(), NodeKind::Node(successor.clone()));
-            successor.left = NodeKind::Node(left.clone());
-            left.p = NodeKind::Node(successor.clone());
-            successor.color = z.color;
-            (replacement, replacement_parent)
-        };
-
-        if y_original_color == Black {
-            self.remove_fixup(replacement, replacement_parent);
-        };
-        self.len -= 1;
-        Some(Box::into_inner(unsafe { Box::from_raw(z.0.as_ptr()) }).t)
+        let node = self.find_nodeptr(q)?;
+        Some(self.remove_nodeptr(node))
     }
 
-    /// Returns the minimum value.
+    /// Returns the minimum value, returning `None` if the tree is empty.
     ///
     /// This operation is `O(log n)`.
     /// To obtain the node with the minimum value `&Node<T>` use `max_node()`.
@@ -262,12 +189,52 @@ impl<T> RedBlackTree<T> {
         self.min_node().map(|n| &n.t)
     }
 
-    /// Returns the maximum value.
+    /// Removes and returns the minimum value, returning `None` if the tree is empty.
+    ///
+    /// This operation is `O(log n)`.
+    /// If the minimum value is not unique in the tree, the first pre-order node is removed.
+    /// To obtain the value without removing it use `min()`.
+    pub fn extract_min(&mut self) -> Option<T>
+    where
+        T: Ord,
+    {
+        let NodeKind::Node(root) = self.root.clone() else {
+            return None;
+        };
+
+        let mut min = root;
+        while let NodeKind::Node(left) = min.left.clone() {
+            min = left;
+        }
+        Some(self.remove_nodeptr(min))
+    }
+
+    /// Returns the maximum value, returning `None` if the tree is empty.
     ///
     /// This operation is `O(log n)`.
     /// To obtain the node with the maximum value, use `max_node()`.
     pub fn max(&self) -> Option<&T> {
         self.max_node().map(|n| &n.t)
+    }
+
+    /// Removes and returns the maximum value, returning `None` if the tree is empty.
+    ///
+    /// This operation is `O(log n)`.
+    /// If the maximum value is not unique in the tree, the first pre-order node is removed.
+    /// To obtain the value without removing it use `max()`.
+    pub fn extract_max(&mut self) -> Option<T>
+    where
+        T: Ord,
+    {
+        let NodeKind::Node(root) = self.root.clone() else {
+            return None;
+        };
+
+        let mut max = root;
+        while let NodeKind::Node(right) = max.right.clone() {
+            max = right;
+        }
+        Some(self.remove_nodeptr(max))
     }
 
     /// Returns the predecessor value, which is the previous in-order value, of the given value.
@@ -418,6 +385,91 @@ impl<T> RedBlackTree<T> {
 }
 
 impl<T> RedBlackTree<T> {
+    fn find_nodeptr<Q>(&self, q: &Q) -> Option<NodePtr<T>>
+    where
+        T: Borrow<Q>,
+        Q: Ord + Eq + ?Sized,
+    {
+        let mut x = self.root.clone();
+        while let NodeKind::Node(ref node) = x {
+            match q.cmp(node.t.borrow()) {
+                std::cmp::Ordering::Less => x = node.left.clone(),
+                std::cmp::Ordering::Equal => return Some(node.clone()),
+                std::cmp::Ordering::Greater => x = node.right.clone(),
+            }
+        }
+        None
+    }
+
+    fn transplant(
+        &mut self,
+        node: NodePtr<T>,
+        mut with: NodeKind<T>,
+    ) -> (NodeKind<T>, NodeKind<T>) {
+        match node.parent() {
+            Sentinel => self.root = with.clone(),
+            NodeKind::Node(mut parent) => {
+                if parent.left.clone().map_or_default(|l| l == node) {
+                    parent.left = with.clone();
+                } else {
+                    parent.right = with.clone();
+                }
+            }
+        };
+        if let NodeKind::Node(ref mut with) = with {
+            with.p = node.parent();
+        }
+        (with, node.parent())
+    }
+
+    fn remove_nodeptr(&mut self, z: NodePtr<T>) -> T {
+        let mut y_original_color = z.color;
+
+        // If z had less than two children, replacement is the node we moved in place of z.
+        // Otherwise, replacement is the original right node of the successor of z, before we moved zs successor in place of z.
+        // It might be the sentinel, but we still need its parent for remove_fixup, so we carry it.
+        let (replacement, replacement_parent) = if z.left.is_sentinel() {
+            self.transplant(z.clone(), z.right.clone())
+        } else if z.right.is_sentinel() {
+            self.transplant(z.clone(), z.left.clone())
+        } else {
+            let mut left = z.left.clone().unwrap();
+            let mut right = z.right.clone().unwrap();
+
+            let mut successor = {
+                let mut succ = right.clone();
+                while let NodeKind::Node(left) = succ.left.clone() {
+                    succ = left;
+                }
+                succ
+            };
+            y_original_color = successor.color;
+
+            let successor_right = successor.right.clone();
+            let (replacement, replacement_parent) = if successor != right {
+                let (successor_right, successor_right_parent) =
+                    self.transplant(successor.clone(), successor_right);
+                successor.right = NodeKind::Node(right.clone());
+                right.p = NodeKind::Node(successor.clone());
+                (successor_right, successor_right_parent)
+            } else {
+                (successor_right, NodeKind::Node(successor.clone()))
+            };
+
+            self.transplant(z.clone(), NodeKind::Node(successor.clone()));
+            successor.left = NodeKind::Node(left.clone());
+            left.p = NodeKind::Node(successor.clone());
+            successor.color = z.color;
+            (replacement, replacement_parent)
+        };
+
+        if y_original_color == Black {
+            self.remove_fixup(replacement, replacement_parent);
+        };
+        self.len -= 1;
+        Box::into_inner(unsafe { Box::from_raw(z.0.as_ptr()) }).t
+    }
+
     fn rotate_left(&mut self, mut x: NodePtr<T>) {
         //    x
         //  a   y
@@ -1311,6 +1363,38 @@ mod tests {
             true
         }
 
+        fn extract_min_works(mut values: Vec<i64>) -> bool {
+            let mut rbt = RedBlackTree::from_iter(values.iter().cloned());
+            values.sort();
+            for v in values {
+                if rbt.extract_min().is_none_or(|min| min != v) {
+                    return false;
+                }
+
+                if !all_rb_properties(&rbt) {
+                    return false;
+                }
+            }
+
+            rbt.extract_min().is_none()
+        }
+
+        fn extract_max_works(mut values: Vec<i64>) -> bool {
+            let mut rbt = RedBlackTree::from_iter(values.iter().cloned());
+            values.sort_by(|l, r| std::cmp::Reverse(l).cmp(&std::cmp::Reverse(r)));
+            for v in values {
+                if rbt.extract_max().is_none_or(|max| max != v) {
+                    return false;
+                }
+
+                if !all_rb_properties(&rbt) {
+                    return false;
+                }
+            }
+
+            rbt.extract_max().is_none()
+        }
+
         #[test]
         fn quickcheck() {
             let mut qc = QuickCheck::new().tests(cfg_select!(miri => 10, _ => 1000));
@@ -1321,6 +1405,8 @@ mod tests {
             qc.quickcheck(insert_upholds_properties as fn(Vec<i64>) -> bool);
             qc.quickcheck(remove_upholds_properties as fn(Vec<i64>) -> bool);
             qc.quickcheck(insert_remove_interleaved_upholds_properties as fn(Vec<i64>) -> bool);
+            qc.quickcheck(extract_min_works as fn(Vec<i64>) -> bool);
+            qc.quickcheck(extract_max_works as fn(Vec<i64>) -> bool);
         }
     }
 }
